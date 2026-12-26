@@ -120,7 +120,7 @@ scripts/build-rust-core.sh --test-mathml-only
 scripts/build-rust-core.sh --test-latex-only
 ```
 
-To run them on an Android device or emulator that `adb` reaches, name the NDK and build through `scripts/android-cargo.sh`, which copies each test and the files it reads to the device:
+To run them on an Android device or emulator that `adb` reaches, name the NDK and build through `scripts/android-cargo.sh`. It copies each test and the files it reads to the device. A panic's backtrace there names files and lines, but the tests carry no other debug information. To step through one in a debugger, set `CARGO_PROFILE_DEV_DEBUG=full` too:
 
 ```sh
 ANDROID_NDK_HOME=/path/to/ndk MATHML_FONT_DIRECTORY=/tmp/fonts \
