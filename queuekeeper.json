@@ -222,6 +222,7 @@
         ".gitignore",
         "LICENSE",
         "doc/licenses/**",
+        "doc/supported-attributes.md",
         "scripts/android-cargo.sh",
         "scripts/android-run.sh",
         "scripts/backend-options.sh",
@@ -294,7 +295,9 @@
       ],
       "gate-platform": [
         "src/bindings/android/",
-        "src/bindings/windows/"
+        "src/bindings/windows/",
+        "src/core/",
+        "src/capi/"
       ]
     },
     "skip": {
