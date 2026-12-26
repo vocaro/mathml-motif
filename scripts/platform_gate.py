@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pre-landing checks of Android and Windows bindings on the maintainer Mac."""
+"""Pre-landing checks of the Android and Windows bindings, and of the Rust tests on Android, on the maintainer Mac."""
 import contextlib
 import os
 import fcntl
@@ -13,8 +13,8 @@ import time
 import tomllib
 import xml.etree.ElementTree as ET
 
-from gate import (BUILD, CACHE, CARGO_ENVIRONMENT, Failed, ROOT, Unmeasured,
-                  outcomes, report, run, status, stop, tree)
+from gate import (BUILD, CACHE, CARGO_ENVIRONMENT, Failed, ROOT, TEST_ENVIRONMENT, Unmeasured,
+                  counted_rust_tests, outcomes, report, run, status, stop, tree)
 
 WINDOWS = ROOT / 'src/bindings/windows'
 ANDROID = ROOT / 'src/bindings/android'
@@ -27,6 +27,11 @@ FEATURES = {'native': 'latex,rust-graphemes,rust-bidi,native-xml,native-ink',
             'rust': 'latex,rust-graphemes,rust-bidi,rust-xml,rust-encodings'}
 DEFAULTS = {f'MATH_MOTIF_{name}': 'auto' for name in ('ENCODINGS', 'GRAPHEMES', 'BIDI', 'XML', 'INK')}
 DEFAULTS['MATH_MOTIF_INPUT_FORMATS'] = 'both'
+# Rust's target for the ABI of the gate's emulator, and where the gate's setup puts the fonts that the tests read.
+ANDROID_TARGET = 'aarch64-linux-android'
+FONTS = ROOT / 'src/target/test-fonts'
+# Each command's hang bound in seconds, far above what any takes (doc/developer-guide.md#time-limits).
+BOUND = 1200
 
 
 def executable(name):
@@ -53,10 +58,10 @@ def rust_command(*arguments):
             '--manifest-path', ROOT / 'src/Cargo.toml', '--locked', '--package', 'math-motif-windows']
 
 
-def required(command, env=None, timeout=1200):
+def required(command, env=None, timeout=BOUND, failure=None):
     result, output = run(command, timeout=timeout, env=env)
     if result:
-        raise Failed(f'{command[0]} exited {result}')
+        raise Failed(failure or f'{command[0]} exited {result}')
     return output
 
 
@@ -193,19 +198,49 @@ def android_emulator(adb, emulator):
             stop(process)
 
 
+def rust_test_command(*arguments):
+    """The workspace's tests for the emulator's ABI, as the hosted Android workflow builds and runs them."""
+    return [ROOT / 'scripts/android-cargo.sh', 'test', '--manifest-path', ROOT / 'src/Cargo.toml', '--locked',
+            '--target', ANDROID_TARGET, *arguments]
+
+
+def rust_test_environment(ndk, adb):
+    """What the Rust tests build and run with: the pinned Rust by path, since another may come first in PATH and
+    its rustdoc cannot build the documentation tests for Android; adb, which Cargo's runner,
+    scripts/android-run.sh, calls by name; and the fonts, which the runner copies to the device, with the
+    hosted workflow's requirements of them. The tests are built without debug information, which changes
+    no warning and no result: with it each test binary is six times as large, and the runner copies every
+    one to the emulator."""
+    return {**rust_environment(), 'CARGO': rust_tool('cargo'), 'CARGO_PROFILE_DEV_DEBUG': '0',
+            'ANDROID_NDK_HOME': str(ndk), 'PATH': f'{adb.parent}:{os.environ["PATH"]}',
+            'MATHML_FONT_DIRECTORY': str(FONTS),
+            **{name: TEST_ENVIRONMENT[name] for name in ('MATHML_REQUIRE_FONTS', 'MATHML_REQUIRE_FONT_ORACLE')}}
+
+
 def android_tests():
     sdk, adb, emulator, ndk = sdk_paths()
     gradle = executable('gradle')
-    if not (ROOT / 'src/target/test-fonts/STIXTwoMath.otf').is_file():
+    if any(not (FONTS / name).is_file() for name in TEST_ENVIRONMENT['MATHML_REQUIRE_FONTS'].split()):
         raise Unmeasured('run scripts/fetch-test-fonts.sh src/target/test-fonts before the gate')
     env = {**DEFAULTS, **CARGO_ENVIRONMENT, 'ANDROID_HOME': str(sdk), 'ANDROID_SDK_ROOT': str(sdk),
            'ANDROID_NDK_HOME': str(ndk)}
+    rust = rust_test_environment(ndk, adb)
     # Serialize Android gate runs on this host, independently of the provisioning lock.
     CACHE.mkdir(parents=True, exist_ok=True)
     with (CACHE / 'android-gate.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         required([ROOT / 'scripts/build-android.sh', 'arm64-v8a'], env)
+        # Before the emulator starts: tests that do not build for Android need none. An item that only
+        # tests left out there use is unused in this build, which is an error.
+        required(rust_test_command('--no-run'), rust, failure='the Rust tests did not build for Android')
         with android_emulator(adb, emulator) as serial:
+            # adb reaches this emulator alone, for Cargo's runner as for Gradle. The device has the
+            # fixtures and the fonts and nothing else of the checkout, so a test that reads another file fails.
+            try:
+                rust_count = counted_rust_tests(*run(rust_test_command(), timeout=BOUND,
+                                                     env={**rust, 'ANDROID_SERIAL': serial}))
+            except Failed as error:
+                raise Failed(f'Rust tests: {error}')
             result = ANDROID / 'build/outputs/androidTest-results/connected'
             shutil.rmtree(result, ignore_errors=True)
             probes = ('com.vocaro.mathmotif.RenderingProbe,com.vocaro.mathmotif.PackageProbe,'
@@ -215,8 +250,9 @@ def android_tests():
                       f'-Pandroid.testInstrumentationRunnerArguments.notClass={probes}'],
                      {**env, 'ANDROID_SERIAL': serial})
             count = android_count(result, serial)
+    # Queuekeeper counts the Rust tests from the lines that each test binary printed above.
     print(f'Executed {count} tests')
-    return f'{count} Android instrumentation tests passed, none skipped'
+    return f'{rust_count} Rust tests and {count} Android instrumentation tests passed, none ignored or skipped'
 
 
 if __name__ == '__main__':
