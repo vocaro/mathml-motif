@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
-using System.Text;
 
 namespace MathMotif;
 
@@ -10,178 +9,92 @@ namespace MathMotif;
 /// deeper than the calling thread has stack for.
 /// </summary>
 /// <remarks>
-/// Encoded, it is the core's own <c>MMLNode</c>, which this owns.
+/// Handed over, it is the core's own <c>MMLTree</c>, which this owns: what the core draws and reads of
+/// an app's tree, within the core's bounds on what is handed over.
 /// </remarks>
 internal sealed unsafe class Tree : IDisposable
 {
-    private MMLNode* root;
+    private MMLTree* tree;
 
-    /// <summary>The <c>src</c>s of its <c>mglyph</c>s, each once, in the markup's order.</summary>
-    public IReadOnlyList<string> Sources { get; }
+    private Tree(MMLTree* tree) => this.tree = tree;
+
+    /// <summary>The tree, for the core to lay out or read. It is the core's until this is disposed of.</summary>
+    public MMLNode* Root => Native.mml_tree_node(tree);
 
     /// <summary>Whether all of it that matters is here: false when it is past the bounds on what is handed over.</summary>
-    public bool IsWhole { get; }
+    public bool IsWhole => Native.mml_tree_is_whole(tree) != 0;
 
-    public MMLNode* Root => root;
-
-    private Tree(MMLNode* root, IReadOnlyList<string> sources, bool isWhole)
+    /// <summary>The <c>src</c>s of its <c>mglyph</c>s, each once, in the markup's order.</summary>
+    public IReadOnlyList<string> Sources
     {
-        this.root = root;
-        Sources = sources;
-        IsWhole = isWhole;
+        get
+        {
+            var sources = new List<string>();
+            nuint count = Native.mml_tree_source_count(tree);
+            for (nuint index = 0; index < count; index++) sources.Add(Native.Read(Native.mml_tree_source(tree, index)));
+            return sources;
+        }
     }
 
     public void Dispose()
     {
-        Native.mml_node_free(root);
-        root = null;
+        Native.mml_tree_free(tree);
+        tree = null;
     }
 
     /// <summary>
-    /// How deep a tree is handed over. The core refuses to lay out, and leaves out of a reading, what
-    /// is deeper than this, so a host's deeper tree costs no more.
+    /// Hands <paramref name="source"/> over. The core says of each element whether it has a use for it
+    /// and for its children, so a tree in which one list of children is under many parents costs no more
+    /// than the core's bounds.
     /// </summary>
-    private const int Depth = MathLimits.Depth + 2;
-
-    /// <summary>Elements that draw nothing and say nothing, whatever they hold.</summary>
-    private static readonly HashSet<string> Silent = new() { "none", "mprescripts", "annotation", "annotation-xml" };
-
-    private static readonly HashSet<string> Annotations = new() { "annotation", "annotation-xml" };
-
-    /// <summary>An annotation that the core draws and reads where a <c>semantics</c> has Content MathML.</summary>
-    private static bool IsPresentation(MathMLNode node) =>
-        node.Name == "annotation-xml" && node.Children.Count > 0 && node.Attributes.TryGetValue("encoding", out string? encoding)
-        && encoding.Trim().ToLowerInvariant() is "mathml-presentation" or "application/mathml-presentation+xml";
-
-    private static bool IsSilent(MathMLNode node) => Silent.Contains(node.Name) && !IsPresentation(node);
-
-    private struct Frame
+    public static Tree From(MathMLNode source)
     {
-        public MathMLNode Source;
-        public int Next;
-
-        /// <summary>Whether a child that is no annotation was handed over.</summary>
-        public bool HasShown;
-    }
-
-    /// <summary>
-    /// Hands <paramref name="source"/> over. In a tree that a host builds, one list of children may be
-    /// under many parents: it is in memory once, but the core has each element apart. So this stops, in
-    /// document order, past several times the elements that the core lays out or reads, and past as much
-    /// text as the parser accepts.
-    /// </summary>
-    public static Tree Encode(MathMLNode source)
-    {
+        MMLTree* tree = Native.mml_tree_new();
+        if (tree == null) throw new MathLayoutException.InvalidMarkup("internal error");
+        var result = new Tree(tree);
         var names = new Scratch();
         var values = new Scratch();
-        var sources = new List<string>();
-        var seen = new HashSet<string>();
-        // The elements that are not yet a child of one: the core frees what is under them.
-        var open = new List<IntPtr>();
-        var frames = new List<Frame>();
-        int count = 1;
-        long size = 0;
-        int passed = 0;
 
-        // `text` is the token's that the element is in.
-        void Open(MathMLNode element, string text)
+        // Whether the core now has `node` open, with what it has apart from its children.
+        bool Open(MathMLNode node)
         {
-            if (element.Name == "mglyph" && element.Attributes.TryGetValue("src", out string? src) && src.Length > 0 && seen.Add(src)) sources.Add(src);
-            MMLNode* node = Native.mml_node_new(names.Encode(element.Name));
-            if (node == null) throw new MathLayoutException.InvalidMarkup("internal error");
-            open.Add((IntPtr)node);
-            if (IsSilent(element)) return;
-            foreach (KeyValuePair<string, string> attribute in element.Attributes)
+            if (Native.mml_tree_open(tree, names.Encode(node.Name)) == 0) return false;
+            foreach (KeyValuePair<string, string> attribute in node.Attributes)
             {
-                MMLString name = names.Encode(attribute.Key);
-                MMLString value = values.Encode(attribute.Value);
-                size += (long)name.Length + (long)value.Length;
-                Native.mml_node_set_attribute(node, name, value);
+                Native.mml_tree_set_attribute(tree, names.Encode(attribute.Key), values.Encode(attribute.Value));
             }
-            MMLString content = names.Encode(element.Text);
-            size += (long)content.Length;
-            if (content.Length > 0) Native.mml_node_set_text(node, content);
-            if (element.TokenTextOffset is int offset) Native.mml_node_set_token_text_offset(node, BytesBefore(offset, text));
+            if (node.Text.Length > 0) Native.mml_tree_set_text(tree, names.Encode(node.Text));
+            if (node.TokenTextOffset is int offset) Native.mml_tree_set_token_text_offset_utf16(tree, offset);
+            return true;
         }
 
         try
         {
-            Open(source, "");
-            frames.Add(new Frame { Source = source });
-            while (true)
+            // The elements that are open, each with how many of its children were offered.
+            var frames = new List<(MathMLNode Node, int Next)>();
+            if (Open(source)) frames.Add((source, 0));
+            while (frames.Count > 0)
             {
-                Frame last = frames[^1];
-                bool isWhole = count <= 4 * MathLimits.Nodes && size <= 4 << 20;
-                int index = isWhole && frames.Count < Depth ? NextChild(last, ref passed) : -1;
-                if (index >= 0)
+                (MathMLNode node, int next) = frames[^1];
+                if (next < node.Children.Count && Native.mml_tree_wants_child(tree) != 0)
                 {
-                    MathMLNode child = last.Source.Children[index];
-                    frames[^1] = new Frame { Source = last.Source, Next = index + 1, HasShown = last.HasShown || !Annotations.Contains(child.Name) };
-                    count++;
-                    Open(child, last.Source.Text);
-                    frames.Add(new Frame { Source = child });
-                    continue;
+                    frames[^1] = (node, next + 1);
+                    MathMLNode child = node.Children[next];
+                    if (Open(child)) frames.Add((child, 0));
                 }
-                MMLNode* done = (MMLNode*)open[^1];
-                open.RemoveAt(open.Count - 1);
-                frames.RemoveAt(frames.Count - 1);
-                if (frames.Count == 0) return new Tree(done, sources, isWhole);
-                Native.mml_node_add_child((MMLNode*)open[^1], done);
+                else
+                {
+                    Native.mml_tree_close(tree);
+                    frames.RemoveAt(frames.Count - 1);
+                }
             }
+            return result;
         }
         catch
         {
-            foreach (IntPtr node in open) Native.mml_node_free((MMLNode*)node);
+            result.Dispose();
             throw;
         }
-    }
-
-    /// <summary>
-    /// Where the next child is that the core has a use for, or -1. After the one that stands for a
-    /// <c>semantics</c> that is the first annotation of Presentation MathML alone.
-    /// <paramref name="passed"/> bounds the search for it: one list of annotations may be under many
-    /// parents.
-    /// </summary>
-    private static int NextChild(Frame frame, ref int passed)
-    {
-        IReadOnlyList<MathMLNode> children = frame.Source.Children;
-        if (frame.Next >= children.Count || IsSilent(frame.Source)) return -1;
-        if (frame.Source.Name != "semantics" || !frame.HasShown) return frame.Next;
-        if (Annotations.Contains(children[frame.Next - 1].Name)) return -1;
-        for (int index = frame.Next; index < children.Count && passed <= 4 * MathLimits.Nodes; index++)
-        {
-            passed++;
-            if (IsPresentation(children[index])) return index;
-        }
-        return -1;
-    }
-
-    /// <summary>A place in <paramref name="text"/> that is given in UTF-16 units, in bytes of UTF-8. Inside a surrogate pair, before it.</summary>
-    internal static long BytesBefore(int units, string text)
-    {
-        int place = Math.Clamp(units, 0, text.Length);
-        if (place > 0 && place < text.Length && char.IsLowSurrogate(text[place]) && char.IsHighSurrogate(text[place - 1])) place--;
-        return Encoding.UTF8.GetByteCount(text.AsSpan(0, place));
-    }
-
-    /// <summary>A place in <paramref name="text"/> that is given in bytes of UTF-8, in UTF-16 units.</summary>
-    internal static int UnitsBefore(long bytes, string text)
-    {
-        long seen = 0;
-        int index = 0;
-        while (index < text.Length && seen < bytes)
-        {
-            char unit = text[index];
-            if (char.IsHighSurrogate(unit) && index + 1 < text.Length && char.IsLowSurrogate(text[index + 1]))
-            {
-                seen += 4;
-                index += 2;
-                continue;
-            }
-            seen += unit < 0x80 ? 1 : unit < 0x800 ? 2 : 3;
-            index++;
-        }
-        return index;
     }
 
     private sealed class Pending
@@ -191,7 +104,6 @@ internal sealed unsafe class Tree : IDisposable
         public Dictionary<string, string> Attributes = new();
         public string Text = "";
         public long Offset;
-        public string ParentText = "";
         public readonly List<MathMLNode> Children = new();
         public nuint Next;
         public nuint Count;
@@ -211,7 +123,8 @@ internal sealed unsafe class Tree : IDisposable
         }
     }
 
-    private static Pending Begin(MMLNode* node, string parentText)
+    /// <summary>What <paramref name="node"/> has, a child of <paramref name="token"/>, with its place in that one's text in UTF-16 units.</summary>
+    private static Pending Begin(MMLNode* node, MMLNode* token)
     {
         var attributes = new Dictionary<string, string>();
         GCHandle handle = GCHandle.Alloc(attributes);
@@ -229,8 +142,7 @@ internal sealed unsafe class Tree : IDisposable
             Name = Native.Read(Native.mml_node_name(node)),
             Attributes = attributes,
             Text = Native.Read(Native.mml_node_text(node)),
-            Offset = Native.mml_node_token_text_offset(node),
-            ParentText = parentText,
+            Offset = Native.mml_node_token_text_offset_utf16(node, token),
             Count = Native.mml_node_child_count(node),
         };
     }
@@ -238,7 +150,7 @@ internal sealed unsafe class Tree : IDisposable
     /// <summary>A tree that the parser made, whose depth it bounds.</summary>
     public static MathMLNode Decode(MMLNode* root)
     {
-        var open = new List<Pending> { Begin(root, "") };
+        var open = new List<Pending> { Begin(root, null) };
         while (true)
         {
             Pending last = open[^1];
@@ -246,11 +158,11 @@ internal sealed unsafe class Tree : IDisposable
             {
                 MMLNode* child = Native.mml_node_child(last.Node, last.Next++);
                 if (child == null) throw new MathLayoutException.InvalidMarkup("internal error");
-                open.Add(Begin(child, last.Text));
+                open.Add(Begin(child, last.Node));
                 continue;
             }
             open.RemoveAt(open.Count - 1);
-            int? offset = last.Offset >= 0 ? UnitsBefore(last.Offset, last.ParentText) : null;
+            int? offset = last.Offset >= 0 ? checked((int)last.Offset) : null;
             var node = new MathMLNode(last.Name, last.Attributes, last.Children, last.Text, offset);
             if (open.Count == 0) return node;
             open[^1].Children.Add(node);

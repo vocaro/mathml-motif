@@ -228,10 +228,3 @@ public abstract class MathLayoutException : Exception
         public string Reason { get; }
     }
 }
-
-/// <summary>The core's bounds on untrusted input that the package states too.</summary>
-internal static class MathLimits
-{
-    public const int Depth = 64;
-    public const int Nodes = 20_000;
-}

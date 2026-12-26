@@ -61,14 +61,16 @@ internal sealed unsafe class Fonts : SafeHandle
         }
     }
 
-    /// <summary>The settings in the order of their tags, at most the 64 that a face has, those that are not finite dropped.</summary>
+    /// <summary>
+    /// The settings in the order of their tags, those that are not finite dropped. Of more than a face
+    /// may have, the library takes the first.
+    /// </summary>
     private static MMLVariation[] Variations(IReadOnlyDictionary<uint, float>? settings)
     {
         if (settings == null) return Array.Empty<MMLVariation>();
         return settings
             .Where(pair => float.IsFinite(pair.Value))
             .OrderBy(pair => pair.Key)
-            .Take(64)
             .Select(pair => new MMLVariation { Tag = pair.Key, Value = pair.Value })
             .ToArray();
     }

@@ -8,14 +8,13 @@ use math_motif_c::common::MMLString;
 use math_motif_c::font::{MMLFace, MMLFallback, MMLFontData, MMLFonts, MMLVariation, mml_face_new, mml_face_release, mml_face_retain, mml_fonts_free, mml_fonts_new};
 use math_motif_c::guard;
 use math_motif_c::layout::{MMLPathElement, MMLPathVerb, MMLPoint, MMLRect};
+use math_motif_c::limits::MML_LIMIT_VARIATIONS;
 
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::DirectWrite::*;
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, implement, w};
 use windows_numerics::Vector2;
 
-/// The most variation settings a face has.
-const MAX_VARIATIONS: usize = 64;
 /// The most characters whose fallback face is remembered.
 const REMEMBERED_CHARACTERS: usize = 4_096;
 /// The most names whose face is remembered.
@@ -198,7 +197,7 @@ impl Face {
 fn variations(face: &IDWriteFontFace) -> Vec<MMLVariation> {
     let Ok(face) = face.cast::<IDWriteFontFace5>() else { return Vec::new() };
     unsafe {
-        let mut values = vec![DWRITE_FONT_AXIS_VALUE::default(); (face.GetFontAxisValueCount() as usize).min(MAX_VARIATIONS)];
+        let mut values = vec![DWRITE_FONT_AXIS_VALUE::default(); (face.GetFontAxisValueCount() as usize).min(MML_LIMIT_VARIATIONS)];
         if values.is_empty() || face.GetFontAxisValues(&mut values).is_err() {
             return Vec::new();
         }
@@ -208,7 +207,7 @@ fn variations(face: &IDWriteFontFace) -> Vec<MMLVariation> {
 
 /// `face` at these variation settings, where it has the axes; `face` itself without settings or axes.
 fn varied(face: IDWriteFontFace, variations: &[MMLVariation]) -> IDWriteFontFace {
-    let settings: Vec<_> = variations.iter().filter(|axis| axis.value.is_finite()).take(MAX_VARIATIONS).map(|axis| DWRITE_FONT_AXIS_VALUE { axisTag: DWRITE_FONT_AXIS_TAG(axis.tag.swap_bytes()), value: axis.value as f32 }).collect();
+    let settings: Vec<_> = variations.iter().filter(|axis| axis.value.is_finite()).take(MML_LIMIT_VARIATIONS).map(|axis| DWRITE_FONT_AXIS_VALUE { axisTag: DWRITE_FONT_AXIS_TAG(axis.tag.swap_bytes()), value: axis.value as f32 }).collect();
     if settings.is_empty() {
         return face;
     }

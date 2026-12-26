@@ -405,7 +405,7 @@ internal static unsafe class MathSpeech
 
     public static MathReading Read(MathMLNode node, string locale, MathVocabularyCatalog vocabularies)
     {
-        using Tree tree = Tree.Encode(node);
+        using Tree tree = Tree.From(node);
         IntPtr root = (IntPtr)tree.Root;
         MathReading reading;
         if (vocabularies.HasCustomVocabularies)

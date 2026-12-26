@@ -4,6 +4,8 @@
 use math_motif_c::common::clear;
 use math_motif_c::common::{MMLStatus, MMLText, internal};
 use math_motif_c::guard;
+#[cfg(all(not(feature = "rust-encodings"), any(feature = "rust-xml", feature = "native-xml")))]
+use math_motif_c::limits::MML_LIMIT_MARKUP_BYTES;
 use math_motif_c::node::{MMLNode, mml_node_parse};
 #[cfg(all(not(feature = "rust-encodings"), any(feature = "rust-xml", feature = "native-xml")))]
 use windows::Win32::Foundation::{ERROR_INVALID_FLAGS, ERROR_SUCCESS, GetLastError};
@@ -13,10 +15,6 @@ use windows::Win32::Globalization::{MB_ERR_INVALID_CHARS, MULTI_BYTE_TO_WIDE_CHA
 use windows::Win32::System::Registry::{HKEY_CLASSES_ROOT, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW};
 #[cfg(all(not(feature = "rust-encodings"), any(feature = "rust-xml", feature = "native-xml")))]
 use windows::core::{HSTRING, w};
-
-/// The most markup that is decoded: what the parser reads.
-#[cfg(all(not(feature = "rust-encodings"), any(feature = "rust-xml", feature = "native-xml")))]
-const MARKUP_BYTES: usize = 4 * 1024 * 1024;
 
 /// `mml_node_parse`, also for a document whose XML declaration names a legacy encoding.
 /// The build selects Windows code pages or the Rust core's encoding tables.
@@ -54,7 +52,7 @@ pub unsafe extern "C" fn mmlw_node_parse(data: *const u8, length: usize, result:
 /// it. What else is wrong with a document the core finds.
 #[cfg(all(not(feature = "rust-encodings"), any(feature = "rust-xml", feature = "native-xml")))]
 fn unicode(markup: &[u8]) -> Result<Option<Vec<u8>>, ()> {
-    if markup.len() > MARKUP_BYTES || !markup.starts_with(b"<?xml") {
+    if markup.len() > MML_LIMIT_MARKUP_BYTES || !markup.starts_with(b"<?xml") {
         return Ok(None);
     }
     let Some(end) = markup.windows(2).position(|pair| pair == b"?>") else { return Ok(None) };
