@@ -4,7 +4,7 @@
 
 use crate::grapheme::graphemes;
 
-use super::vocabulary::{Accents, ScriptPosition, SpatialWords, Symbols, Vocabulary, after, before, word, words};
+use super::vocabulary::{Accents, ScriptPosition, SpatialWords, Symbols, Vocabulary, after, before, listed, word, words};
 
 /// French. A label's colon takes a space before it, and none and one are singular.
 pub struct French;
@@ -83,6 +83,19 @@ static SPATIAL: SpatialWords = SpatialWords {
     ],
 };
 
+/// The index of a root with its ordinal, for each index that has one.
+const ORDINALS: [(&str, &str); 9] = [
+    ("1", "première"),
+    ("4", "quatrième"),
+    ("5", "cinquième"),
+    ("6", "sixième"),
+    ("7", "septième"),
+    ("8", "huitième"),
+    ("9", "neuvième"),
+    ("10", "dixième"),
+    ("n", "n-ième"),
+];
+
 impl Vocabulary for French {
     fn language(&self) -> &str {
         "fr"
@@ -97,18 +110,10 @@ impl Vocabulary for French {
         &SPATIAL
     }
     fn ordinal(&self, index: &str) -> Option<&str> {
-        Some(match index {
-            "1" => "première",
-            "4" => "quatrième",
-            "5" => "cinquième",
-            "6" => "sixième",
-            "7" => "septième",
-            "8" => "huitième",
-            "9" => "neuvième",
-            "10" => "dixième",
-            "n" => "n-ième",
-            _ => return None,
-        })
+        listed(&ORDINALS, index)
+    }
+    fn ordinals(&self) -> Vec<(&str, &str)> {
+        ORDINALS.to_vec()
     }
     fn ordinal_root(&self, radicand: &str, ordinal: &str) -> String {
         self.phrase(&["racine", ordinal, &self.de(radicand), "fin de racine"])

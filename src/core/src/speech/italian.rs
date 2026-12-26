@@ -2,7 +2,7 @@
 // this engine's phrases. See doc/licenses/THIRD_PARTY_NOTICES.md and
 // doc/speech-wording-audit.md for sources, decisions and what remains uncertain.
 
-use super::vocabulary::{Accents, ScriptPosition, SpatialWords, Symbols, Vocabulary, after, before, word, words};
+use super::vocabulary::{Accents, ScriptPosition, SpatialWords, Symbols, Vocabulary, after, before, listed, word, words};
 
 /// Italian.
 pub struct Italian;
@@ -82,6 +82,19 @@ static SPATIAL: SpatialWords = SpatialWords {
     ],
 };
 
+/// The index of a root with its ordinal, for each index that has one.
+const ORDINALS: [(&str, &str); 9] = [
+    ("1", "prima"),
+    ("4", "quarta"),
+    ("5", "quinta"),
+    ("6", "sesta"),
+    ("7", "settima"),
+    ("8", "ottava"),
+    ("9", "nona"),
+    ("10", "decima"),
+    ("n", "n-esima"),
+];
+
 impl Vocabulary for Italian {
     fn language(&self) -> &str {
         "it"
@@ -96,18 +109,10 @@ impl Vocabulary for Italian {
         &SPATIAL
     }
     fn ordinal(&self, index: &str) -> Option<&str> {
-        Some(match index {
-            "1" => "prima",
-            "4" => "quarta",
-            "5" => "quinta",
-            "6" => "sesta",
-            "7" => "settima",
-            "8" => "ottava",
-            "9" => "nona",
-            "10" => "decima",
-            "n" => "n-esima",
-            _ => return None,
-        })
+        listed(&ORDINALS, index)
+    }
+    fn ordinals(&self) -> Vec<(&str, &str)> {
+        ORDINALS.to_vec()
     }
     fn ordinal_root(&self, radicand: &str, ordinal: &str) -> String {
         self.phrase(&["radice", ordinal, "di", radicand, "fine radice"])

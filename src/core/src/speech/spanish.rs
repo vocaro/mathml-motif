@@ -2,7 +2,7 @@
 // this engine's phrases. See doc/licenses/THIRD_PARTY_NOTICES.md and
 // doc/speech-wording-audit.md for sources, decisions and what remains uncertain.
 
-use super::vocabulary::{Accents, ScriptPosition, SpatialWords, Symbols, Vocabulary, after, before, word, words};
+use super::vocabulary::{Accents, ScriptPosition, SpatialWords, Symbols, Vocabulary, after, before, listed, word, words};
 
 /// Spanish. Regional terminology has not been verified. No ordinal for a root of index n was found.
 pub struct Spanish;
@@ -81,6 +81,18 @@ static SPATIAL: SpatialWords = SpatialWords {
     ],
 };
 
+/// The index of a root with its ordinal, for each index that has one.
+const ORDINALS: [(&str, &str); 8] = [
+    ("1", "primera"),
+    ("4", "cuarta"),
+    ("5", "quinta"),
+    ("6", "sexta"),
+    ("7", "séptima"),
+    ("8", "octava"),
+    ("9", "novena"),
+    ("10", "décima"),
+];
+
 impl Vocabulary for Spanish {
     fn language(&self) -> &str {
         "es"
@@ -95,17 +107,10 @@ impl Vocabulary for Spanish {
         &SPATIAL
     }
     fn ordinal(&self, index: &str) -> Option<&str> {
-        Some(match index {
-            "1" => "primera",
-            "4" => "cuarta",
-            "5" => "quinta",
-            "6" => "sexta",
-            "7" => "séptima",
-            "8" => "octava",
-            "9" => "novena",
-            "10" => "décima",
-            _ => return None,
-        })
+        listed(&ORDINALS, index)
+    }
+    fn ordinals(&self) -> Vec<(&str, &str)> {
+        ORDINALS.to_vec()
     }
     fn ordinal_root(&self, radicand: &str, ordinal: &str) -> String {
         self.phrase(&[ordinal, "raíz de", radicand, "fin de raíz"])

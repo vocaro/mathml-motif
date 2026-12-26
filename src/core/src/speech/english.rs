@@ -4,7 +4,7 @@
 
 use std::sync::LazyLock;
 
-use super::vocabulary::{Accents, ScriptPosition, SpatialWords, Symbols, Vocabulary, after, word, words};
+use super::vocabulary::{Accents, ScriptPosition, SpatialWords, Symbols, Vocabulary, after, listed, word, words};
 
 /// English, and the reading of every locale without a vocabulary of its own. The phrases follow
 /// the user guide (<https://github.com/vocaro/math-motif/blob/main/doc/user-guide.md#spoken-readings>).
@@ -101,6 +101,19 @@ static SPATIAL: SpatialWords = SpatialWords {
     ],
 };
 
+/// The index of a root with its ordinal, for each index that has one.
+const ORDINALS: [(&str, &str); 9] = [
+    ("1", "first"),
+    ("4", "fourth"),
+    ("5", "fifth"),
+    ("6", "sixth"),
+    ("7", "seventh"),
+    ("8", "eighth"),
+    ("9", "ninth"),
+    ("10", "tenth"),
+    ("n", "n-th"),
+];
+
 impl Vocabulary for English {
     fn language(&self) -> &str {
         match self {
@@ -121,18 +134,10 @@ impl Vocabulary for English {
         &SPATIAL
     }
     fn ordinal(&self, index: &str) -> Option<&str> {
-        Some(match index {
-            "1" => "first",
-            "4" => "fourth",
-            "5" => "fifth",
-            "6" => "sixth",
-            "7" => "seventh",
-            "8" => "eighth",
-            "9" => "ninth",
-            "10" => "tenth",
-            "n" => "n-th",
-            _ => return None,
-        })
+        listed(&ORDINALS, index)
+    }
+    fn ordinals(&self) -> Vec<(&str, &str)> {
+        ORDINALS.to_vec()
     }
     fn ordinal_root(&self, radicand: &str, ordinal: &str) -> String {
         self.phrase(&["the", ordinal, "root of", radicand, "end root"])
