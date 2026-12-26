@@ -9,6 +9,7 @@ use crate::common::{MMLString, free, own};
 use crate::guard;
 use crate::limits::{MML_LIMIT_TREE_BYTES, MML_LIMIT_TREE_DEPTH, MML_LIMIT_TREE_NODES};
 use crate::node::MMLNode;
+use crate::units;
 
 /// A tree that a host hands over from a tree of its own, one element at a time. It takes what the
 /// library draws and reads and nothing else, and no more than the bounds on untrusted input allow,
@@ -82,27 +83,25 @@ struct Open {
     has_shown: bool,
     /// Whether the last child it has taken is an annotation.
     ends_in_annotation: bool,
+    /// The index of its text, once a child was placed in it by UTF-16 units.
+    units: Option<Vec<(usize, usize)>>,
 }
 
-/// The place in `text` that is `offset` units from its start, in bytes: clamped to the text, and
-/// inside a character, before it.
-fn place(text: &str, offset: i64, is_utf16: bool) -> usize {
-    let offset = usize::try_from(offset.max(0)).unwrap_or(usize::MAX);
-    if is_utf16 {
-        let mut units = 0;
-        for (index, character) in text.char_indices() {
-            units += character.len_utf16();
-            if units > offset {
-                return index;
-            }
+impl Open {
+    /// The place in its text that is `offset` units from the start, in bytes: clamped to the text,
+    /// and inside a character, before it.
+    fn place(&mut self, offset: i64, is_utf16: bool) -> usize {
+        let text = &self.node.text;
+        let offset = usize::try_from(offset.max(0)).unwrap_or(usize::MAX);
+        if is_utf16 {
+            return units::bytes_at(text, self.units.get_or_insert_with(|| units::index(text)), offset);
         }
-        return text.len();
+        let mut end = offset.min(text.len());
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        end
     }
-    let mut end = offset.min(text.len());
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    end
 }
 
 impl MMLTree {
@@ -138,6 +137,7 @@ impl MMLTree {
         self.dropped += std::mem::take(&mut element.held);
         element.node.attributes.clear();
         element.node.text.clear();
+        element.units = None;
         element.node.token_text_offset = None;
     }
 
@@ -197,7 +197,7 @@ impl MMLTree {
             self.attach(Node::new(name));
             return false;
         }
-        self.open.push(Open { node: Node::new(name), keeping, held: 0, has_shown: false, ends_in_annotation: false });
+        self.open.push(Open { node: Node::new(name), keeping, held: 0, has_shown: false, ends_in_annotation: false, units: None });
         true
     }
 
@@ -227,10 +227,13 @@ impl MMLTree {
         if let Some(node) = self.kept(text.len()) {
             node.text = text.to_string();
         }
+        if let Some(element) = self.open.last_mut() {
+            element.units = None;
+        }
     }
 
     fn set_token_text_offset(&mut self, offset: i64, is_utf16: bool) {
-        let place = self.open.iter().rev().nth(1).map_or(0, |token| place(&token.node.text, offset, is_utf16));
+        let place = self.open.iter_mut().rev().nth(1).map_or(0, |token| token.place(offset, is_utf16));
         if let Some(node) = self.kept(0) {
             node.token_text_offset = Some(place);
         }

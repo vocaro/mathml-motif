@@ -205,7 +205,7 @@ internal static unsafe class Native
     public static extern MMLString mml_node_text(MMLNode* node);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    public static extern long mml_node_token_text_offset_utf16(MMLNode* node, MMLNode* token);
+    public static extern nuint mml_node_child_token_text_offsets_utf16(MMLNode* token, long* offsets, nuint count);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     public static extern void mml_node_each_attribute(MMLNode* node, void* context, delegate* unmanaged<void*, MMLString, MMLString, void> visit);

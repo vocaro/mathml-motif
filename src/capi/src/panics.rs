@@ -112,7 +112,9 @@ fn every_function_returns_from_a_panic() {
         mml_node_each_attribute(first, (&raw mut attributes).cast(), Some(count_attribute));
         assert_eq!((attributes, mml_node_text(first).length, mml_node_token_text_offset(first), mml_node_child_count(node)), (1, 1, 1, 3), "nothing was changed");
         assert!(is_empty(tripped!(mml_node_name(first))) && is_empty(tripped!(mml_node_text(first))));
-        assert_eq!((tripped!(mml_node_token_text_offset(first)), tripped!(mml_node_token_text_offset_utf16(first, node)), tripped!(mml_node_child_count(node))), (-1, -1, 0));
+        assert_eq!((tripped!(mml_node_token_text_offset(first)), tripped!(mml_node_child_count(node))), (-1, 0));
+        let mut places = [7i64; 3];
+        assert_eq!((tripped!(mml_node_child_token_text_offsets_utf16(node, places.as_mut_ptr(), 3)), places), (0, [7; 3]), "nothing was written");
         assert!(tripped!(mml_node_child(node, 0)).is_null());
         // The child was not taken.
         mml_node_free(child);
