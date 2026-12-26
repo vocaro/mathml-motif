@@ -524,9 +524,10 @@ fn a_tree_takes_no_more_than_its_bounds() {
     let (kept, is_whole, _) = taken(&Host::new("math", vec![silent.clone(), silent, mn.clone()]), Units::Utf8);
     assert!(is_whole && size(&kept) == 4);
 
-    // A tree is as deep as the bound, and no deeper.
+    // A tree is as deep as the bound, and no deeper. The deepest host tree here has 500 levels: Rust
+    // releases this test's own tree with calls for each level, on a test thread's stack.
     let deep = |levels: usize| (1..levels).fold(mn.clone(), |child, _| Host::new("mrow", vec![child.clone(), Host::new("none", vec![])]));
-    for (levels, expected) in [(MML_LIMIT_TREE_DEPTH - 1, MML_LIMIT_TREE_DEPTH - 1), (MML_LIMIT_TREE_DEPTH, MML_LIMIT_TREE_DEPTH), (MML_LIMIT_TREE_DEPTH + 1, MML_LIMIT_TREE_DEPTH), (5000, MML_LIMIT_TREE_DEPTH)] {
+    for (levels, expected) in [(MML_LIMIT_TREE_DEPTH - 1, MML_LIMIT_TREE_DEPTH - 1), (MML_LIMIT_TREE_DEPTH, MML_LIMIT_TREE_DEPTH), (MML_LIMIT_TREE_DEPTH + 1, MML_LIMIT_TREE_DEPTH), (500, MML_LIMIT_TREE_DEPTH)] {
         let (kept, is_whole, _) = taken(&deep(levels), Units::Utf8);
         assert!(is_whole);
         assert_eq!((depth(&kept), size(&kept)), (expected, 2 * expected - 1), "{levels}");
