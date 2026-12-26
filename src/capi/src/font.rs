@@ -103,9 +103,9 @@ impl AsRef<[u8]> for SharedBytes {
     }
 }
 
-/// The face at `index` of a font file or collection, with at most 64 variation settings; those with
-/// values that are not finite are dropped. NULL when it is no font. Release it with
-/// `mml_face_release`.
+/// The face at `index` of a font file or collection, with at most `MML_LIMIT_VARIATIONS` variation
+/// settings; those with values that are not finite are dropped. NULL when it is no font. Release it
+/// with `mml_face_release`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mml_face_new(data: MMLFontData, index: u32, variations: *const MMLVariation, variation_count: usize) -> *const MMLFace {
     guard!(std::ptr::null(), {

@@ -130,6 +130,21 @@ pub unsafe extern "C" fn mml_node_token_text_offset(node: *const MMLNode) -> i64
     guard!(-1, unsafe { self::node(node) }.and_then(|node| node.token_text_offset).map_or(-1, |offset| offset as i64))
 }
 
+/// Where an `malignmark` stands in the text of `token`, the element that it is a child of, in UTF-16
+/// units, or -1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mml_node_token_text_offset_utf16(node: *const MMLNode, token: *const MMLNode) -> i64 {
+    guard!(-1, {
+        let (Some(node), Some(token)) = (unsafe { self::node(node) }, unsafe { self::node(token) }) else { return -1 };
+        let Some(offset) = node.token_text_offset else { return -1 };
+        let mut end = offset.min(token.text.len());
+        while !token.text.is_char_boundary(end) {
+            end -= 1;
+        }
+        token.text[..end].encode_utf16().count() as i64
+    })
+}
+
 /// Calls `visit` with each attribute's local name and value, in the order of their names.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mml_node_each_attribute(

@@ -10,6 +10,7 @@ use crate::font::*;
 use crate::layout::*;
 use crate::node::*;
 use crate::speech::*;
+use crate::tree::*;
 use crate::version::*;
 
 #[path = "../../core/tests/common/mod.rs"]
@@ -111,10 +112,42 @@ fn every_function_returns_from_a_panic() {
         mml_node_each_attribute(first, (&raw mut attributes).cast(), Some(count_attribute));
         assert_eq!((attributes, mml_node_text(first).length, mml_node_token_text_offset(first), mml_node_child_count(node)), (1, 1, 1, 3), "nothing was changed");
         assert!(is_empty(tripped!(mml_node_name(first))) && is_empty(tripped!(mml_node_text(first))));
-        assert_eq!((tripped!(mml_node_token_text_offset(first)), tripped!(mml_node_child_count(node))), (-1, 0));
+        assert_eq!((tripped!(mml_node_token_text_offset(first)), tripped!(mml_node_token_text_offset_utf16(first, node)), tripped!(mml_node_child_count(node))), (-1, -1, 0));
         assert!(tripped!(mml_node_child(node, 0)).is_null());
         // The child was not taken.
         mml_node_free(child);
+
+        // A tree that is handed over. Nothing is opened, set or closed, and nothing is lent.
+        assert!(tripped!(mml_tree_new()).is_null());
+        let tree = mml_tree_new();
+        assert!(!tripped!(mml_tree_open(tree, string("math"))));
+        assert!(mml_tree_open(tree, string("math")));
+        assert!(!tripped!(mml_tree_wants_child(tree)));
+        assert!(mml_tree_wants_child(tree) && mml_tree_open(tree, string("mtext")));
+        tripped!(mml_tree_set_attribute(tree, string("href"), string("b")));
+        tripped!(mml_tree_set_text(tree, string("y")));
+        mml_tree_set_text(tree, string("ab"));
+        assert!(mml_tree_open(tree, string("mglyph")));
+        mml_tree_set_attribute(tree, string("src"), string("a"));
+        mml_tree_close(tree);
+        assert!(mml_tree_open(tree, string("malignmark")));
+        tripped!(mml_tree_set_token_text_offset(tree, 1));
+        tripped!(mml_tree_set_token_text_offset_utf16(tree, 1));
+        mml_tree_close(tree);
+        tripped!(mml_tree_close(tree));
+        assert!(mml_tree_node(tree).is_null(), "the token is still open");
+        mml_tree_close(tree);
+        mml_tree_close(tree);
+        tripped!(mml_tree_free(tree));
+        assert!(tripped!(mml_tree_node(tree)).is_null() && !tripped!(mml_tree_is_whole(tree)));
+        assert_eq!(tripped!(mml_tree_source_count(tree)), 0);
+        assert!(is_empty(tripped!(mml_tree_source(tree, 0))));
+        let token = mml_node_child(mml_tree_node(tree), 0);
+        let mut attributes = 0usize;
+        mml_node_each_attribute(token, (&raw mut attributes).cast(), Some(count_attribute));
+        assert_eq!((attributes, mml_node_text(token).length, mml_node_child_count(token), mml_node_token_text_offset(mml_node_child(token, 1))), (0, 2, 2, -1), "nothing was changed");
+        assert!(mml_tree_is_whole(tree) && mml_tree_source_count(tree) == 1 && mml_tree_source(tree, 0).length == 1);
+        mml_tree_free(tree);
 
         // Faces and fonts.
         assert!(tripped!(mml_face_new(MMLFontData { bytes: bytes.as_ptr(), length: bytes.len(), ..PLAIN }, 0, null(), 0)).is_null());

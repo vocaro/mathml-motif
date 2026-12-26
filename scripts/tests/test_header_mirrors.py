@@ -52,6 +52,10 @@ NOT_IN_CSHARP = {
     "mml_layout_commands", "mml_layout_face_count", "mml_layout_face",
     # C# asks a library for the number of its interface, and for nothing else about it.
     "mml_version", "mml_features",
+    # C# builds its tree node by node, with offsets in bytes.
+    "mml_tree_new", "mml_tree_free", "mml_tree_open", "mml_tree_set_attribute", "mml_tree_set_text", "mml_tree_set_token_text_offset",
+    "mml_tree_set_token_text_offset_utf16", "mml_tree_wants_child", "mml_tree_close", "mml_tree_node", "mml_tree_is_whole",
+    "mml_tree_source_count", "mml_tree_source", "mml_node_token_text_offset_utf16",
 }
 
 # Each number that a header defines, and where a binding states it again: the file, and the text that
@@ -62,6 +66,10 @@ NUMBER_COPIES = {
         (f"{KOTLIN}/Native.kt", "const val INTERFACE_VERSION = "),
         (f"{DOTNET}/Native.cs", "private const uint InterfaceVersion = "),
     ),
+    # The bounds on untrusted input.
+    "MML_LIMIT_DEPTH": (), "MML_LIMIT_NODES": (), "MML_LIMIT_TEXT_LENGTH": (), "MML_LIMIT_TABLE_WORK": (), "MML_LIMIT_TEXT_WORK": (),
+    "MML_LIMIT_EXTENT": (), "MML_LIMIT_MARKUP_BYTES": (), "MML_LIMIT_VARIATIONS": (),
+    "MML_LIMIT_TREE_DEPTH": (), "MML_LIMIT_TREE_NODES": (), "MML_LIMIT_TREE_BYTES": (),
 }
 
 # The enumerators that a binding with bare numbers leaves to its `else`, or `_`, on purpose.

@@ -1,10 +1,37 @@
-//! What a tree means without fonts: which child of an element stands for it, a token's text, and the
-//! columns and notations of elementary math (MathML 3, 3.6). Layout, speech and [`crate::defaults`] all
-//! read a tree by these, so that a formula is read aloud as it is drawn. This module imports none of
-//! the three.
+//! What a tree means without fonts: which elements hold nothing that is drawn or read, which child of
+//! an element stands for it, a token's text, and the columns and notations of elementary math
+//! (MathML 3, 3.6). Layout, speech and the pass that puts the defaults of `mstyle` in place all read a
+//! tree by these, so that a formula is read aloud as it is drawn. This module imports none of the
+//! three.
 
 use crate::grapheme::graphemes;
 use crate::mathml::{GLYPH_MARKER, Node};
+
+/// Whether `name` is that of an annotation of a `semantics`: `annotation` or `annotation-xml`.
+pub fn is_annotation(name: &str) -> bool {
+    matches!(name, "annotation" | "annotation-xml")
+}
+
+/// Whether an element named `name` takes no room and says nothing, whatever it holds: `none`,
+/// `mprescripts` and an annotation. Where it stands in its parent matters, and neither its text nor
+/// its children do, so a tree that a host hands over has its name alone. The one such element with a
+/// use for what it holds is the [annotation that is drawn](is_markup_annotation).
+pub fn is_silent(name: &str) -> bool {
+    matches!(name, "none" | "mprescripts") || is_annotation(name)
+}
+
+/// Whether `name` is that of the annotation that holds markup: `annotation-xml`. The first one of a
+/// `semantics` that has children and an `encoding` of [Presentation MathML](is_presentation_encoding)
+/// is drawn and read where the child that stands for the `semantics` is no Presentation MathML
+/// (MathML 3, 5.1.3).
+pub fn is_markup_annotation(name: &str) -> bool {
+    name == "annotation-xml"
+}
+
+/// Whether this `encoding` of an `annotation-xml` says that it holds Presentation MathML.
+pub fn is_presentation_encoding(encoding: &str) -> bool {
+    ["MathML-Presentation", "application/mathml-presentation+xml"].iter().any(|name| encoding.trim().eq_ignore_ascii_case(name))
+}
 
 /// Where among its children the child that stands for a `semantics` or an `maction` is: the first
 /// child of `semantics` that is no annotation, and the child of `maction` that `selection` names,
@@ -13,7 +40,7 @@ use crate::mathml::{GLYPH_MARKER, Node};
 pub(crate) fn shown_index(node: &Node) -> Option<usize> {
     let children = &node.children;
     match node.name.as_str() {
-        "semantics" => children.iter().position(|child| child.name != "annotation" && child.name != "annotation-xml"),
+        "semantics" => children.iter().position(|child| !is_annotation(&child.name)),
         "maction" => {
             let action = node.attributes.get("actiontype").map(|value| value.trim().to_ascii_lowercase());
             if matches!(action.as_deref(), Some("tooltip" | "statusline")) {

@@ -18,7 +18,7 @@ use std::rc::Rc;
 
 use crate::limits;
 use crate::mathml::{Node, PRESENTATION};
-use crate::semantics::{separators, shown_index};
+use crate::semantics::{is_markup_annotation, is_presentation_encoding, separators, shown_index};
 
 /// Each attribute passed down, with the elements that take it: what reads an attribute by one of
 /// these names on one of these elements gets the default.
@@ -150,11 +150,7 @@ fn presentation_annotation(node: &Node) -> Option<usize> {
         return None;
     }
     node.children.iter().position(|child| {
-        child.name == "annotation-xml"
-            && !child.children.is_empty()
-            && child.attributes.get("encoding").is_some_and(|encoding| {
-                ["MathML-Presentation", "application/mathml-presentation+xml"].iter().any(|name| encoding.trim().eq_ignore_ascii_case(name))
-            })
+        is_markup_annotation(&child.name) && !child.children.is_empty() && child.attributes.get("encoding").is_some_and(|encoding| is_presentation_encoding(encoding))
     })
 }
 

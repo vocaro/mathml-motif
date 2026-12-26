@@ -5,7 +5,7 @@ use crate::guard;
 
 /// The number of the interface that this header declares. It differs between any two versions of the
 /// interface whose declarations differ, in this header or in math_motif_windows.h.
-pub const MML_ABI_VERSION: u32 = 2;
+pub const MML_ABI_VERSION: u32 = 3;
 
 /// One bit each of what `mml_features` returns.
 #[repr(C)]

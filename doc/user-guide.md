@@ -881,6 +881,8 @@ A formula deeper than 64 levels, larger than 20,000 nodes or longer than 50,000 
 | Grid positions and cell comparisons across all tables, including spans | 200,000 per formula |
 | Text and row assembly during line breaking | 2,000,000 UTF-16 units and row parts per layout pass |
 | Attribute names and values [passed down from `mstyle` and `math`](#defaults-from-mstyle-and-math), counted at each element that takes them | 4 MiB per formula |
+| Elements of a tree built from nodes, where a node under several parents counts once for each | 80,000 per formula |
+| Text, attribute names and attribute values of a tree built from nodes, without what `none`, `mprescripts` and annotations that are not drawn hold | 4 MiB per formula |
 
 Exceeding a work budget also raises `limitExceeded`. Cached work counts at its original cost. A narrow paragraph can exhaust the work budget even when the input is short enough to parse. These bounds do not predict elapsed time. Malformed or zero spans count as one, and row spans stop at the last source row.
 

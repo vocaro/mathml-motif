@@ -10,7 +10,7 @@ enum RustCore {
 
     /// The version of the C interface that these sources are written for. It is a number of their own,
     /// and not the header's `MML_ABI_VERSION`: the header comes with the library.
-    static let interfaceVersion: UInt32 = 2
+    static let interfaceVersion: UInt32 = 3
 
     /// Why these sources cannot use a library with `version` of the interface, or nil when they can.
     static func mismatch(_ version: UInt32) -> String? {
