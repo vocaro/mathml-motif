@@ -5,6 +5,7 @@ use std::borrow::Cow;
 
 use crate::grapheme::graphemes;
 
+use super::flat::{self, Phrase, WordId};
 use super::numbers::digit;
 use crate::semantics::{CarryLocation, LongDivision, StackAlignment};
 
@@ -29,6 +30,11 @@ macro_rules! words {
     ($($text:literal),+ $(,)?) => { [$($crate::speech::vocabulary::word($text)),+] };
 }
 pub(super) use words;
+
+/// The ordinal that `ordinals`, each index with its own, has for `index`.
+pub(super) fn listed<'a>(ordinals: &[(&str, &'a str)], index: &str) -> Option<&'a str> {
+    ordinals.iter().find(|(known, _)| *known == index).map(|&(_, ordinal)| ordinal)
+}
 
 /// The four corners of an `mmultiscripts` base, whichever is read first.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -61,6 +67,12 @@ pub trait Vocabulary: Send + Sync {
     fn spatial(&self) -> &SpatialWords;
     /// The ordinal for a root of `index` ("4", "n"), `None` to read it by [`Vocabulary::root`].
     fn ordinal(&self, index: &str) -> Option<&str>;
+    /// Each index that [`Vocabulary::ordinal`] has an ordinal for, with the ordinal, in the order to list
+    /// them in. A vocabulary cannot be asked which indexes it knows, so one that is to be handed on in
+    /// flat form lists them here. The default lists none.
+    fn ordinals(&self) -> Vec<(&str, &str)> {
+        Vec::new()
+    }
 
     /// The parts that say something, a space apart.
     fn phrase(&self, parts: &[&str]) -> String {
@@ -149,6 +161,22 @@ pub trait Vocabulary: Send + Sync {
     fn result(&self, result: &str) -> String;
     /// Closes an `mlongdiv`: "end long division".
     fn end_long_division(&self) -> &str;
+
+    /// The vocabulary's word for `word`: a name of its [`Vocabulary::symbols`],
+    /// [`Vocabulary::accents`] or [`Vocabulary::spatial`], or what one of its own functions returns.
+    fn word(&self, word: WordId) -> &str {
+        flat::word(self, word)
+    }
+    /// Whether `accent` is an accent that is said before its base, as "vecteur" is. False for one that
+    /// is said after it, and for a word that is no accent.
+    fn is_before(&self, accent: WordId) -> bool {
+        flat::is_before(self, accent)
+    }
+    /// What the vocabulary says for `phrase`, asked for in flat form: `parts`, `number` and `flag` are
+    /// what [`Phrase`] says they are for it. Nothing for parts or a number that the phrase does not take.
+    fn compose(&self, phrase: Phrase, parts: &[&str], number: i64, flag: bool) -> String {
+        flat::composed(self, phrase, parts, number, flag)
+    }
 }
 
 /// A struct with a field for each name, and the texts that have it.
@@ -236,6 +264,12 @@ pub enum Accent {
 }
 
 impl Accent {
+    /// The accent's name, on whichever side of its base it is said.
+    pub(super) fn name(&self) -> &str {
+        let (Accent::After(name) | Accent::Before(name)) = self;
+        name
+    }
+
     /// `base` with the accent's name on its side of it, or the name alone for an empty base.
     pub fn reading(&self, base: &str) -> String {
         match self {
@@ -282,12 +316,35 @@ pub struct SpatialWords {
 }
 
 impl SpatialWords {
+    /// No word for anything.
+    pub(super) fn empty() -> Self {
+        fn none<const COUNT: usize>() -> [Word; COUNT] {
+            std::array::from_fn(|_| Word::default())
+        }
+        SpatialWords {
+            digits: none(),
+            point: Word::default(),
+            comma: Word::default(),
+            space: Word::default(),
+            colon: Word::default(),
+            semicolon: Word::default(),
+            column: Word::default(),
+            alignment: Word::default(),
+            full_width: Word::default(),
+            carries_or_borrows: Word::default(),
+            alignments: none(),
+            locations: none(),
+            strikes: none(),
+            frames: none(),
+        }
+    }
+
     pub(super) fn is_complete(&self) -> bool {
         let single = [&self.point, &self.comma, &self.space, &self.colon, &self.semicolon, &self.column, &self.alignment, &self.full_width, &self.carries_or_borrows];
         single.into_iter().chain(&self.digits).chain(&self.alignments).chain(&self.locations).chain(&self.strikes).chain(&self.frames).all(|name| !name.is_empty())
     }
 
-    fn stack_alignment(&self, alignment: StackAlignment) -> &str {
+    pub(super) fn stack_alignment(&self, alignment: StackAlignment) -> &str {
         let [left, center, right, decimal_point] = &self.alignments;
         match alignment {
             StackAlignment::Left => left,

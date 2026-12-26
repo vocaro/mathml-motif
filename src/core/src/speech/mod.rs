@@ -6,11 +6,17 @@
 //! [`Catalog::standard`] has English, French, German, Spanish and Italian, and a host adds a
 //! [`Vocabulary`] of its own with [`Catalog::new`].
 //!
+//! A vocabulary also has a flat form, for a host that is not written in Rust: its words by
+//! [`WordId`], and every [`Phrase`] composed by one function. [`Vocabulary::word`] and
+//! [`Vocabulary::compose`] give any vocabulary in that form, and a [`FlatVocabulary`] is a vocabulary
+//! that is given in it.
+//!
 //! A reading says what layout draws: the same child of a `semantics` or `maction`, the same columns
 //! in a stack. It is bounded as layout is, but leaves out what is past a bound instead of failing.
 
 mod catalog;
 mod english;
+mod flat;
 mod french;
 mod german;
 mod italian;
@@ -20,6 +26,7 @@ mod vocabulary;
 
 pub use catalog::Catalog;
 pub use english::English;
+pub use flat::{FlatVocabulary, Phrase, WordId};
 pub use french::French;
 pub use german::German;
 pub use italian::Italian;
