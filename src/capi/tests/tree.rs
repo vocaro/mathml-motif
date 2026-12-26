@@ -30,7 +30,6 @@ fn text(string: MMLString) -> String {
 }
 
 /// A node of a host's tree. Its children may be under other parents too.
-#[derive(Default)]
 struct Host {
     name: String,
     attributes: Vec<(String, String)>,
@@ -40,18 +39,36 @@ struct Host {
     children: Vec<Rc<Host>>,
 }
 
+impl Drop for Host {
+    /// Releases the tree with a list and not a call for each level, as a host's tree may be deeper
+    /// than a thread has stack for.
+    fn drop(&mut self) {
+        let mut released = std::mem::take(&mut self.children);
+        while let Some(node) = released.pop() {
+            // A node that is under other parents too stays until the last of them lets go of it.
+            if let Some(mut node) = Rc::into_inner(node) {
+                released.append(&mut node.children);
+            }
+        }
+    }
+}
+
 impl Host {
+    fn of_parts(name: &str, attributes: &[(&str, &str)], text: &str, offset: Option<i64>, children: Vec<Rc<Host>>) -> Rc<Host> {
+        let attributes = attributes.iter().map(|&(name, value)| (name.to_string(), value.to_string())).collect();
+        Rc::new(Host { name: name.into(), attributes, text: text.into(), offset, children })
+    }
+
     fn new(name: &str, children: Vec<Rc<Host>>) -> Rc<Host> {
-        Rc::new(Host { name: name.into(), children, ..Host::default() })
+        Host::of_parts(name, &[], "", None, children)
     }
 
     fn token(name: &str, text: &str) -> Rc<Host> {
-        Rc::new(Host { name: name.into(), text: text.into(), ..Host::default() })
+        Host::of_parts(name, &[], text, None, vec![])
     }
 
     fn with(name: &str, attributes: &[(&str, &str)], children: Vec<Rc<Host>>) -> Rc<Host> {
-        let attributes = attributes.iter().map(|&(name, value)| (name.to_string(), value.to_string())).collect();
-        Rc::new(Host { name: name.into(), attributes, children, ..Host::default() })
+        Host::of_parts(name, attributes, "", None, children)
     }
 
     /// The host's tree for a tree of the core's, with offsets in bytes.
@@ -403,9 +420,9 @@ fn image_sources_are_listed_once_and_in_order() {
 fn a_mark_is_placed_in_either_unit() {
     // One, four, one and two bytes, and one, two, one and one units.
     let token = "a\u{1F600}b\u{e9}";
-    let mark = |offset| Rc::new(Host { name: "malignmark".into(), offset, ..Host::default() });
+    let mark = |offset| Host::of_parts("malignmark", &[], "", offset, vec![]);
     let places = |units, offsets: &[i64]| {
-        let root = Rc::new(Host { name: "mtext".into(), text: token.into(), children: offsets.iter().map(|&offset| mark(Some(offset))).collect(), ..Host::default() });
+        let root = Host::of_parts("mtext", &[], token, None, offsets.iter().map(|&offset| mark(Some(offset))).collect());
         let tree = handed(&root, units);
         let places: Vec<(i64, i64)> = unsafe {
             let token = mml_tree_node(tree);
@@ -424,7 +441,7 @@ fn a_mark_is_placed_in_either_unit() {
     assert_eq!(places(Units::Utf16, &offsets), bytes.into_iter().zip(units).collect::<Vec<_>>());
 
     // A mark without a place stands after the text, and the root is in no text.
-    let root = Rc::new(Host { name: "mi".into(), text: "ab".into(), offset: Some(1), children: vec![mark(None)], ..Host::default() });
+    let root = Host::of_parts("mi", &[], "ab", Some(1), vec![mark(None)]);
     let (kept, ..) = taken(&root, Units::Utf16);
     assert_eq!((kept.token_text_offset, kept.children[0].token_text_offset), (Some(0), None));
     // A child without a place has none in units, and a place past the text is read within it. No
@@ -466,8 +483,8 @@ fn a_mark_is_placed_alike_anywhere_in_a_long_text() {
         starts.push((text.len(), before));
         for (units, count) in [(Units::Utf16, before + 3), (Units::Utf8, text.len() + 3)] {
             let offsets: Vec<usize> = (0..count).map(|index| index * 7919 % count).collect();
-            let marks = offsets.iter().map(|&offset| Rc::new(Host { name: "malignmark".into(), offset: Some(offset as i64), ..Host::default() })).collect();
-            let root = Rc::new(Host { name: "mtext".into(), text: text.clone(), children: marks, ..Host::default() });
+            let marks = offsets.iter().map(|&offset| Host::of_parts("malignmark", &[], "", Some(offset as i64), vec![])).collect();
+            let root = Host::of_parts("mtext", &[], &text, None, marks);
             let tree = handed(&root, units);
             let places: Vec<(usize, usize)> = unsafe {
                 let token = mml_tree_node(tree);
@@ -667,12 +684,11 @@ fn cases() -> Vec<Case> {
             "limit" => false,
             _ => panic!("{place}: unknown outcome {outcome:?}"),
         };
-        let mut leaf = Host { name: leaf.into(), text: text.repeat(number(repeats)), ..Host::default() };
-        if attribute != "-" {
-            leaf.attributes.push((attribute.into(), value.repeat(number(times))));
-        }
+        let value = value.repeat(number(times));
+        let attributes = if attribute == "-" { vec![] } else { vec![(attribute, value.as_str())] };
+        let leaf = Host::of_parts(leaf, &attributes, &text.repeat(number(repeats)), None, vec![]);
         // One leaf, listed as often as the case says.
-        let body = Host::new(parent, vec![Rc::new(leaf); number(count)]);
+        let body = Host::new(parent, vec![leaf; number(count)]);
         let tree = Host::new("math", vec![(0..number(depth)).fold(body, |child, _| Host::new("mrow", vec![child]))]);
         Case { id: id.into(), lays_out, reading: (reading != "-").then(|| reading.into()), tree }
     };
