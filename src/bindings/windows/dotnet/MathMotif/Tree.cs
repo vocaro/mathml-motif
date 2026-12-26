@@ -106,7 +106,9 @@ internal sealed unsafe class Tree : IDisposable
         public long Offset;
         public readonly List<MathMLNode> Children = new();
         public nuint Next;
-        public nuint Count;
+
+        /// <summary>Where each child stands in the text, in UTF-16 units, or -1.</summary>
+        public long[] Offsets = Array.Empty<long>();
     }
 
     [UnmanagedCallersOnly]
@@ -123,8 +125,11 @@ internal sealed unsafe class Tree : IDisposable
         }
     }
 
-    /// <summary>What <paramref name="node"/> has, a child of <paramref name="token"/>, with its place in that one's text in UTF-16 units.</summary>
-    private static Pending Begin(MMLNode* node, MMLNode* token)
+    /// <summary>
+    /// What <paramref name="node"/> has. It stands at <paramref name="offset"/> in its token's text, in
+    /// UTF-16 units, or at none if that is negative.
+    /// </summary>
+    private static Pending Begin(MMLNode* node, long offset)
     {
         var attributes = new Dictionary<string, string>();
         GCHandle handle = GCHandle.Alloc(attributes);
@@ -136,29 +141,38 @@ internal sealed unsafe class Tree : IDisposable
         {
             handle.Free();
         }
+        var offsets = new long[checked((int)Native.mml_node_child_count(node))];
+        fixed (long* first = offsets)
+        {
+            if (Native.mml_node_child_token_text_offsets_utf16(node, first, (nuint)offsets.Length) != (nuint)offsets.Length)
+            {
+                throw new MathLayoutException.InvalidMarkup("internal error");
+            }
+        }
         return new Pending
         {
             Node = node,
             Name = Native.Read(Native.mml_node_name(node)),
             Attributes = attributes,
             Text = Native.Read(Native.mml_node_text(node)),
-            Offset = Native.mml_node_token_text_offset_utf16(node, token),
-            Count = Native.mml_node_child_count(node),
+            Offset = offset,
+            Offsets = offsets,
         };
     }
 
     /// <summary>A tree that the parser made, whose depth it bounds.</summary>
     public static MathMLNode Decode(MMLNode* root)
     {
-        var open = new List<Pending> { Begin(root, null) };
+        var open = new List<Pending> { Begin(root, -1) };
         while (true)
         {
             Pending last = open[^1];
-            if (last.Next < last.Count)
+            if (last.Next < (nuint)last.Offsets.Length)
             {
+                long place = last.Offsets[last.Next];
                 MMLNode* child = Native.mml_node_child(last.Node, last.Next++);
                 if (child == null) throw new MathLayoutException.InvalidMarkup("internal error");
-                open.Add(Begin(child, last.Node));
+                open.Add(Begin(child, place));
                 continue;
             }
             open.RemoveAt(open.Count - 1);

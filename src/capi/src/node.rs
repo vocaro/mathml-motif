@@ -8,6 +8,7 @@ use math_motif::mathml::parse;
 
 use crate::common::{MMLStatus, MMLString, MMLText, finish, free, internal, own};
 use crate::guard;
+use crate::units;
 #[cfg(any(feature = "latex", feature = "rust-xml", all(feature = "native-xml", any(target_vendor = "apple", target_os = "windows"))))]
 use crate::common::slice;
 
@@ -130,18 +131,26 @@ pub unsafe extern "C" fn mml_node_token_text_offset(node: *const MMLNode) -> i64
     guard!(-1, unsafe { self::node(node) }.and_then(|node| node.token_text_offset).map_or(-1, |offset| offset as i64))
 }
 
-/// Where an `malignmark` stands in the text of `token`, the element that it is a child of, in UTF-16
-/// units, or -1.
+/// Where the children of `token` stand in its text, in UTF-16 units: for each of its first `count`
+/// children, in their order, the place of an `malignmark` or -1 for a child without one. `offsets`
+/// has room for `count` numbers. Returns how many were written: `count`, or the number of children
+/// where that is less.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mml_node_token_text_offset_utf16(node: *const MMLNode, token: *const MMLNode) -> i64 {
-    guard!(-1, {
-        let (Some(node), Some(token)) = (unsafe { self::node(node) }, unsafe { self::node(token) }) else { return -1 };
-        let Some(offset) = node.token_text_offset else { return -1 };
-        let mut end = offset.min(token.text.len());
-        while !token.text.is_char_boundary(end) {
-            end -= 1;
+pub unsafe extern "C" fn mml_node_child_token_text_offsets_utf16(token: *const MMLNode, offsets: *mut i64, count: usize) -> usize {
+    guard!(0, {
+        let Some(token) = (unsafe { self::node(token) }) else { return 0 };
+        if offsets.is_null() {
+            return 0;
         }
-        token.text[..end].encode_utf16().count() as i64
+        let count = count.min(token.children.len());
+        let offsets = unsafe { std::slice::from_raw_parts_mut(offsets, count) };
+        let mut known = None;
+        for (place, child) in offsets.iter_mut().zip(&token.children) {
+            *place = child.token_text_offset.map_or(-1, |offset| {
+                units::units_before(&token.text, known.get_or_insert_with(|| units::index(&token.text)), offset) as i64
+            });
+        }
+        count
     })
 }
 

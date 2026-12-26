@@ -38,7 +38,7 @@ enum RustCore {
         }
         defer { mml_node_free(node) }
         guard let node else { throw error(status, detail) }
-        return tree(node, in: nil)
+        return tree(node, at: -1)
     }
 
     /// `data`, as UTF-8 if its XML declaration names an encoding that is not Unicode's. Foundation has the
@@ -106,17 +106,20 @@ enum RustCore {
         }
     }
 
-    /// A parsed element, whose parser bounds its depth. `token` is the element that it is a child of.
-    private static func tree(_ node: OpaquePointer, in token: OpaquePointer?) -> MathMLNode {
+    /// A parsed element, whose parser bounds its depth. `offset` is where it stands in the text of the
+    /// token that it is a child of, in UTF-16 units, and negative for none.
+    private static func tree(_ node: OpaquePointer, at offset: Int64) -> MathMLNode {
         var result = MathMLNode(name: string(mml_node_name(node)), text: string(mml_node_text(node)))
         withUnsafeMutablePointer(to: &result.attributes) { attributes in
             mml_node_each_attribute(node, attributes) { context, name, value in
                 context!.assumingMemoryBound(to: [String: String].self).pointee[RustCore.string(name)] = RustCore.string(value)
             }
         }
-        let offset = mml_node_token_text_offset_utf16(node, token)
         if offset >= 0 { result.tokenTextOffset = Int(offset) }
-        result.children = (0..<mml_node_child_count(node)).map { tree(mml_node_child(node, $0), in: node) }
+        let count = mml_node_child_count(node)
+        var offsets = [Int64](repeating: -1, count: count)
+        _ = mml_node_child_token_text_offsets_utf16(node, &offsets, count)
+        result.children = (0..<count).map { tree(mml_node_child(node, $0), at: offsets[$0]) }
         return result
     }
 

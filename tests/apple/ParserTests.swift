@@ -184,4 +184,18 @@ import Testing
         let glyphs = "<math><mi>" + String(repeating: "<mglyph/>", count: MathLimits.nodes) + "</mi></math>"
         #expect(throws: MathLayoutError.limitExceeded) { try parse(glyphs) }
     }
+
+    @Test("testMarksOfALongTokenArePlacedFromOneReadingOfItsText") @MainActor func testMarksOfALongTokenArePlacedFromOneReadingOfItsText() throws {
+        // Each mark's place is counted in UTF-16 units when the token is parsed, and in bytes when it is
+        // handed back to the core.
+        func exercise(_ characters: Int, _ marks: Int) throws {
+            let parsed = try parse("<math><mtext>" + String(repeating: "𝒜", count: characters) + String(repeating: "<malignmark/>", count: marks) + "</mtext></math>")
+            let token = try #require(parsed.children.first)
+            #expect(token.children.count == marks)
+            #expect(token.children.allSatisfy { $0.tokenTextOffset == 2 * characters })
+            let isWhole = RustCore.tree(parsed).isWhole
+            #expect(isWhole)
+        }
+        try assertCPUScaling(factor: 12, "marks in a long token", baseline: { try exercise(25_000, 2_000) }, larger: { try exercise(100_000, 8_000) })
+    }
 }

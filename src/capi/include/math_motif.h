@@ -6,12 +6,11 @@
 //
 // Every `mml_*_free` and `mml_face_release` accepts NULL. Other functions given NULL for an object
 // do nothing, and return zero, NULL or MML_STATUS_INVALID_ARGUMENT, except that
-// `mml_node_add_child` without a parent frees the child, `mml_node_token_text_offset` and
-// `mml_node_token_text_offset_utf16` return -1, and NULL for a catalog is the built-in
-// vocabularies. What a function returns as a `const` pointer or an MMLString, other than a face to
-// release, belongs to the object it came from. It lasts as long as that does, or until that is
-// changed: `mml_node_set_text`, `mml_node_set_attribute`, `mml_node_add_child` and
-// `mml_text_append` may replace or move what was lent before.
+// `mml_node_add_child` without a parent frees the child, `mml_node_token_text_offset` returns -1,
+// and NULL for a catalog is the built-in vocabularies. What a function returns as a `const` pointer
+// or an MMLString, other than a face to release, belongs to the object it came from. It lasts as
+// long as that does, or until that is changed: `mml_node_set_text`, `mml_node_set_attribute`,
+// `mml_node_add_child` and `mml_text_append` may replace or move what was lent before.
 //
 // Where the library takes the number of an enum's value from a host, in an argument or in a
 // structure that the host fills, any number is safe: the place says what comes of one that is none
@@ -705,9 +704,13 @@ struct MMLString mml_node_text(const struct MMLNode *node);
 // Where an `malignmark` stands in its token's text, in bytes of UTF-8, or -1.
 int64_t mml_node_token_text_offset(const struct MMLNode *node);
 
-// Where an `malignmark` stands in the text of `token`, the element that it is a child of, in UTF-16
-// units, or -1.
-int64_t mml_node_token_text_offset_utf16(const struct MMLNode *node, const struct MMLNode *token);
+// Where the children of `token` stand in its text, in UTF-16 units: for each of its first `count`
+// children, in their order, the place of an `malignmark` or -1 for a child without one. `offsets`
+// has room for `count` numbers. Returns how many were written: `count`, or the number of children
+// where that is less.
+size_t mml_node_child_token_text_offsets_utf16(const struct MMLNode *token,
+                                               int64_t *offsets,
+                                               size_t count);
 
 // Calls `visit` with each attribute's local name and value, in the order of their names.
 void mml_node_each_attribute(const struct MMLNode *node,

@@ -281,6 +281,15 @@ fn built(node: &Node) -> *mut MMLNode {
 }
 
 /// Adds the `src` of each `mglyph` of `node` that `sources` does not have, in document order.
+/// Where the children of `token` stand in its text, in UTF-16 units.
+fn places_in_units(token: *const MMLNode) -> Vec<i64> {
+    unsafe {
+        let mut places = vec![i64::MIN; mml_node_child_count(token)];
+        assert_eq!(mml_node_child_token_text_offsets_utf16(token, places.as_mut_ptr(), places.len()), places.len());
+        places
+    }
+}
+
 fn add_sources(node: &Node, sources: &mut Vec<String>) {
     if let Some(source) = node.attributes.get("src").filter(|source| node.name == "mglyph" && !source.is_empty() && !sources.contains(source)) {
         sources.push(source.clone());
@@ -400,7 +409,7 @@ fn a_mark_is_placed_in_either_unit() {
         let tree = handed(&root, units);
         let places: Vec<(i64, i64)> = unsafe {
             let token = mml_tree_node(tree);
-            (0..mml_node_child_count(token)).map(|index| mml_node_child(token, index)).map(|mark| (mml_node_token_text_offset(mark), mml_node_token_text_offset_utf16(mark, token))).collect()
+            places_in_units(token).into_iter().enumerate().map(|(index, units)| (mml_node_token_text_offset(mml_node_child(token, index)), units)).collect()
         };
         unsafe { mml_tree_free(tree) };
         places
@@ -418,18 +427,62 @@ fn a_mark_is_placed_in_either_unit() {
     let root = Rc::new(Host { name: "mi".into(), text: "ab".into(), offset: Some(1), children: vec![mark(None)], ..Host::default() });
     let (kept, ..) = taken(&root, Units::Utf16);
     assert_eq!((kept.token_text_offset, kept.children[0].token_text_offset), (Some(0), None));
-    // A node that is in no tree, or whose place is past another text, is read within that text.
+    // A child without a place has none in units, and a place past the text is read within it. No
+    // more is written than there is room for, or than there are children.
     unsafe {
-        let (mark, token) = (mml_node_new(string("malignmark")), mml_node_new(string("mi")));
+        let token = mml_node_new(string("mi"));
         mml_node_set_text(token, string("\u{1F600}"));
-        assert_eq!(mml_node_token_text_offset_utf16(mark, token), -1);
-        for (offset, units) in [(0, 0), (2, 0), (4, 2), (9, 2)] {
-            mml_node_set_token_text_offset(mark, offset);
-            assert_eq!(mml_node_token_text_offset_utf16(mark, token), units);
+        for offset in [None, Some(0), Some(2), Some(4), Some(9)] {
+            let mark = mml_node_new(string("malignmark"));
+            if let Some(offset) = offset {
+                mml_node_set_token_text_offset(mark, offset);
+            }
+            mml_node_add_child(token, mark);
         }
-        assert_eq!((mml_node_token_text_offset_utf16(mark, null()), mml_node_token_text_offset_utf16(null(), token)), (-1, -1));
-        mml_node_free(mark);
+        assert_eq!(places_in_units(token), [-1, 0, 0, 2, 2]);
+        let mut places = [7i64; 7];
+        assert_eq!((mml_node_child_token_text_offsets_utf16(token, places.as_mut_ptr(), 2), places), (2, [-1, 0, 7, 7, 7, 7, 7]));
+        assert_eq!((mml_node_child_token_text_offsets_utf16(token, places.as_mut_ptr(), 7), places), (5, [-1, 0, 0, 2, 2, 7, 7]));
+        assert_eq!(mml_node_child_token_text_offsets_utf16(null(), places.as_mut_ptr(), 7), 0);
+        assert_eq!(mml_node_child_token_text_offsets_utf16(token, null_mut(), 7), 0);
         mml_node_free(token);
+    }
+}
+
+#[test]
+fn a_mark_is_placed_alike_anywhere_in_a_long_text() {
+    // Characters of one to four bytes, the last of two units, in texts of several steps of the index
+    // that a place is found from: with a character of two units between two of one, a step falls
+    // inside a pair. The marks are in no order.
+    for pattern in ["a", "\u{e9}", "\u{4e2d}", "\u{1F600}", "a\u{1F600}", "\u{e9}\u{1F600}\u{4e2d}a"] {
+        let text = pattern.repeat(900);
+        // Each place a mark may have: the start of a character or the end of the text, in bytes and in units.
+        let mut starts = Vec::new();
+        let mut before = 0;
+        for (start, character) in text.char_indices() {
+            starts.push((start, before));
+            before += character.len_utf16();
+        }
+        starts.push((text.len(), before));
+        for (units, count) in [(Units::Utf16, before + 3), (Units::Utf8, text.len() + 3)] {
+            let offsets: Vec<usize> = (0..count).map(|index| index * 7919 % count).collect();
+            let marks = offsets.iter().map(|&offset| Rc::new(Host { name: "malignmark".into(), offset: Some(offset as i64), ..Host::default() })).collect();
+            let root = Rc::new(Host { name: "mtext".into(), text: text.clone(), children: marks, ..Host::default() });
+            let tree = handed(&root, units);
+            let places: Vec<(usize, usize)> = unsafe {
+                let token = mml_tree_node(tree);
+                places_in_units(token).into_iter().enumerate().map(|(index, units)| (mml_node_token_text_offset(mml_node_child(token, index)) as usize, units as usize)).collect()
+            };
+            unsafe { mml_tree_free(tree) };
+            // The last place that is not past the offset, in the offset's own unit.
+            let expected: Vec<(usize, usize)> = offsets
+                .iter()
+                .map(|&offset| {
+                    *starts.iter().rfind(|&&(start, before)| if matches!(units, Units::Utf8) { start <= offset } else { before <= offset }).unwrap()
+                })
+                .collect();
+            assert!(places == expected, "{pattern:?} repeated, with places in {}", if matches!(units, Units::Utf8) { "bytes" } else { "UTF-16 units" });
+        }
     }
 }
 

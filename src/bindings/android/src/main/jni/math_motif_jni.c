@@ -494,8 +494,9 @@ static void put_attribute(void *context, MMLString name, MMLString value) {
     attributes->count++;
 }
 
-// Writes an element, which is a child of `token`. The parser bounds how deep its trees are.
-static void put_tree(Buffer *buffer, const MMLNode *node, const MMLNode *token, int depth) {
+// Writes an element, which stands at `offset` in its token's text, in UTF-16 units, or at none if
+// that is negative. The parser bounds how deep its trees are.
+static void put_tree(Buffer *buffer, const MMLNode *node, int64_t offset, int depth) {
     put_byte(buffer, TREE_OPEN);
     put_string(buffer, mml_node_name(node));
     size_t count_place = buffer->length;
@@ -504,9 +505,13 @@ static void put_tree(Buffer *buffer, const MMLNode *node, const MMLNode *token, 
     mml_node_each_attribute(node, &attributes, put_attribute);
     if (!buffer->is_failed) memcpy(buffer->data + count_place, &attributes.count, sizeof attributes.count);
     put_string(buffer, mml_node_text(node));
-    put_long(buffer, mml_node_token_text_offset_utf16(node, token));
+    put_long(buffer, offset);
     size_t children = depth < MML_LIMIT_TREE_DEPTH ? mml_node_child_count(node) : 0;
-    for (size_t index = 0; index < children; index++) put_tree(buffer, mml_node_child(node, index), node, depth + 1);
+    int64_t *offsets = children ? malloc(children * sizeof *offsets) : NULL;
+    if (children && !offsets) buffer->is_failed = true;
+    size_t placed = offsets ? mml_node_child_token_text_offsets_utf16(node, offsets, children) : 0;
+    for (size_t index = 0; index < placed && !buffer->is_failed; index++) put_tree(buffer, mml_node_child(node, index), offsets[index], depth + 1);
+    free(offsets);
     put_byte(buffer, TREE_CLOSE);
 }
 
@@ -525,7 +530,7 @@ static jbyteArray parse_formula(JNIEnv *env, jbyteArray data, bool latex) {
         return NULL;
     }
     Buffer buffer = {NULL, 0, 0, false};
-    put_tree(&buffer, node, NULL, 0);
+    put_tree(&buffer, node, -1, 0);
     mml_node_free(node);
     return array_from(env, &buffer);
 }

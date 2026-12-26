@@ -514,7 +514,7 @@ A host:
 
 [`examples/describe.c`](../src/capi/examples/describe.c) does all of it but the drawing.
 
-Collect `mglyph` sources from the tree and supply each image's metrics by `src` before calling layout. The Swift wrapper does this through the app's image provider. Text offsets in the C interface count UTF-8 bytes. Swift offsets count UTF-16 units, and `mml_tree_set_token_text_offset_utf16` and `mml_node_token_text_offset_utf16` take and return those.
+Collect `mglyph` sources from the tree and supply each image's metrics by `src` before calling layout. The Swift wrapper does this through the app's image provider. Text offsets in the C interface count UTF-8 bytes. Swift, Kotlin and C# offsets count UTF-16 units: `mml_tree_set_token_text_offset_utf16` takes those, and `mml_node_child_token_text_offsets_utf16` returns them for all the children of a token at once.
 
 ### Handing a tree over
 
