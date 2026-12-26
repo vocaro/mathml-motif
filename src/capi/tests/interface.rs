@@ -12,7 +12,7 @@ use math_motif::font::{Face, FontStack};
 use math_motif::geometry::{Affine, PathElement, Point};
 use math_motif::layout::{Image, Images, StackAlignment, StretchDirection, Style, lines};
 use math_motif::mathml::{Node, parse};
-use math_motif::speech::{Accent, Accents, Catalog, English, ScriptPosition, Symbols, Vocabulary, read};
+use math_motif::speech::{Accent, Accents, Catalog, English, Phrase, ScriptPosition, Vocabulary, WordId, read};
 use math_motif_c::common::*;
 use math_motif_c::font::*;
 use math_motif_c::layout::*;
@@ -375,25 +375,38 @@ fn a_host_supplies_fallback_faces() {
     }
 }
 
-/// `MMLWord` and the core's names are in one order, which `HostVocabulary` relies on.
+/// The header's words, phrases and corners are the core's: each value has the core's name for it at the
+/// number that the core gives it.
 #[test]
-fn words_are_numbered_as_the_core_has_them() {
-    let camel = |name: &str| name.split('_').map(|part| part[..1].to_uppercase() + &part[1..]).collect::<String>();
-    let names = Symbols::NAMES.iter().map(|name| camel(name)).chain(Accents::NAMES.iter().map(|name| format!("Accent{}", camel(name))));
-    for (number, name) in names.enumerate() {
-        assert!(number < MMLWord::Digit0 as usize);
+fn words_and_phrases_are_numbered_as_the_core_has_them() {
+    assert_eq!(WordId::ALL.len(), MMLWord::Count as usize);
+    for (number, &word) in WordId::ALL.iter().enumerate() {
         // The enum is contiguous from zero, and the number within it.
-        let word: MMLWord = unsafe { std::mem::transmute(number as u32) };
-        assert_eq!(format!("{word:?}"), name);
+        let ours: MMLWord = unsafe { std::mem::transmute(number as u32) };
+        assert_eq!((format!("{ours:?}"), ours as usize), (format!("{word:?}"), word as usize));
     }
-    assert_eq!(Symbols::NAMES.len() + Accents::NAMES.len(), MMLWord::Digit0 as usize);
+    assert_eq!(Phrase::ALL.len(), MMLPhrase::Result as usize + 1);
+    for (number, &phrase) in Phrase::ALL.iter().enumerate() {
+        let ours = MMLPhrase::numbered(number as u32).unwrap();
+        assert_eq!((format!("{ours:?}"), MMLPhrase::from(phrase), Phrase::from(ours), phrase as usize), (format!("{phrase:?}"), ours, phrase, number));
+    }
+    let words = English::General;
+    for (ours, position) in [
+        (MMLScriptPosition::RightSubscript, ScriptPosition::RightSubscript),
+        (MMLScriptPosition::RightSuperscript, ScriptPosition::RightSuperscript),
+        (MMLScriptPosition::LeftSubscript, ScriptPosition::LeftSubscript),
+        (MMLScriptPosition::LeftSuperscript, ScriptPosition::LeftSuperscript),
+    ] {
+        assert_eq!((format!("{ours:?}"), words.compose(Phrase::Script, &["a"], ours as i64, false)), (format!("{position:?}"), words.script("a", position, false)));
+    }
+    // The alignments of a stack have the numbers of their words, from the first.
     for (word, alignment) in [
         (MMLWord::AlignmentLeft, StackAlignment::Left),
         (MMLWord::AlignmentCenter, StackAlignment::Center),
         (MMLWord::AlignmentRight, StackAlignment::Right),
         (MMLWord::AlignmentDecimalPoint, StackAlignment::DecimalPoint),
     ] {
-        assert_eq!(word as usize - MMLWord::AlignmentLeft as usize, alignment as usize);
+        assert_eq!(words.compose(Phrase::Alignment, &[""], word as i64 - MMLWord::AlignmentLeft as i64, false), words.alignment(alignment));
     }
 }
 
