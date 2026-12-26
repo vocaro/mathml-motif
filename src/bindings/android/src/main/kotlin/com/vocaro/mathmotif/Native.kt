@@ -39,9 +39,37 @@ internal object Native {
     @JvmStatic external fun abiVersion(): Int
     @JvmStatic external fun features(): Int
 
+    /** The header's `MML_LIMIT_DEPTH`, `MML_LIMIT_NODES` and `MML_LIMIT_MARKUP_BYTES`, for [MathLimits]. */
+    @JvmStatic external fun limitDepth(): Int
+    @JvmStatic external fun limitNodes(): Int
+    @JvmStatic external fun limitMarkupBytes(): Int
+
     /** The parsed tree as [Tree.decode] reads it. Throws a [MathLayoutException]. */
     @JvmStatic external fun parse(data: ByteArray): ByteArray
     @JvmStatic external fun parseLatex(data: ByteArray): ByteArray
+
+    /** An `MMLTree` of the core's, which [Tree.handed] fills and frees. */
+    @JvmStatic external fun treeNew(): Long
+    @JvmStatic external fun treeFree(tree: Long)
+
+    /** Offers the tree the next element in document order. False when the tree needs no more of it. */
+    @JvmStatic external fun treeOpen(tree: Long, name: String): Boolean
+
+    /** Gives the element that is open its attributes, a name and then its value for each, and its text. */
+    @JvmStatic external fun treeFill(tree: Long, attributes: Array<String>, text: String)
+
+    /** Places the element that is open, an `malignmark`, in its token's text, in UTF-16 units. */
+    @JvmStatic external fun treeSetTokenTextOffset(tree: Long, offset: Long)
+
+    /** Whether the element that is open takes another child. */
+    @JvmStatic external fun treeWantsChild(tree: Long): Boolean
+    @JvmStatic external fun treeClose(tree: Long)
+
+    /** False for a tree that is past the bounds on what is handed over, which is not laid out. */
+    @JvmStatic external fun treeIsWhole(tree: Long): Boolean
+
+    /** The `src`s of the tree's `mglyph`s, each once, in the markup's order. */
+    @JvmStatic external fun treeSources(tree: Long): Array<String>?
 
     /** Shared bounded byte decoding for the SDK XML parser. Only a library with [hasPlatformParser] has it. */
     @JvmStatic external fun decodeMarkup(data: ByteArray): String
@@ -59,7 +87,7 @@ internal object Native {
 
     /** The layout as [Drawing] reads it. Throws a [MathLayoutException]. */
     @JvmStatic external fun layout(
-        tree: ByteArray, fonts: Long, fontSize: Double, color: Int, isDisplay: Boolean, hasScriptForms: Boolean, deviceScale: Double,
+        tree: Long, fonts: Long, fontSize: Double, color: Int, isDisplay: Boolean, hasScriptForms: Boolean, deviceScale: Double,
         sources: Array<String>, images: DoubleArray, maximumWidth: Double, firstRowMaximumWidth: Double,
     ): ByteArray
 
@@ -75,7 +103,7 @@ internal object Native {
     @JvmStatic external fun languages(catalog: Long): Array<String>?
 
     /** The reading, then the tag of the vocabulary it is in. */
-    @JvmStatic external fun read(tree: ByteArray, locale: String, catalog: Long): Array<String>?
+    @JvmStatic external fun read(tree: Long, locale: String, catalog: Long): Array<String>?
 
     // What the JNI layer calls. Any thread may, and several at once.
 

@@ -15,7 +15,7 @@ private val encodingDeclaration = Regex("""encoding\s*=\s*["']([^"']*)["']""")
  */
 internal fun markupInUnicode(data: ByteArray): ByteArray {
     if (Native.hasEncodings || !(Native.hasMathMLParser || Native.hasPlatformParser)) return data
-    if (data.size > 4 shl 20 || data.size < xmlOpening.size || !xmlOpening.indices.all { data[it] == xmlOpening[it] }) return data
+    if (data.size > MathLimits.MARKUP_BYTES || data.size < xmlOpening.size || !xmlOpening.indices.all { data[it] == xmlOpening[it] }) return data
     val end = (0 until data.size - 1).firstOrNull { data[it] == '?'.code.toByte() && data[it + 1] == '>'.code.toByte() } ?: return data
     val declaration = String(data, 0, end, Charsets.ISO_8859_1)
     val name = encodingDeclaration.find(declaration)?.groupValues?.get(1) ?: return data

@@ -2,9 +2,11 @@
 // (src/capi/include/math_motif.h). scripts/build-android.sh compiles it with the NDK and links it
 // with the core into libmath_motif.so.
 //
-// A tree crosses in one array of bytes, either way, and so does a layout: one call for a formula of
-// any size. `Tree.kt` and `Drawing.kt` are the other ends, and say what the bytes are. Numbers are as
-// the processor has them, which on every Android ABI is little-endian.
+// A parsed tree crosses in one array of bytes, and so does a layout: one call for a formula of any
+// size. `Tree.kt` and `Drawing.kt` are the other ends, and say what the bytes are. Numbers are as the
+// processor has them, which on every Android ABI is little-endian. A tree that an app builds crosses
+// the other way an element at a time, into an `MMLTree` of the core's, which says of each element
+// whether it has a use for it.
 //
 // Text is UTF-8 on the core's side and UTF-16 on Java's. JNI's own conversions read and write a
 // variant of UTF-8 without characters past U+FFFF, which mathematics is full of, so the two here are
@@ -275,6 +277,10 @@ static MMLString utf8_from(JNIEnv *env, jstring string, char **owned) {
     return text;
 }
 
+static jobjectArray strings_of(JNIEnv *env, jsize count) {
+    return (*env)->NewObjectArray(env, count, string_class, NULL);
+}
+
 // Throws what `Native.failure` makes of `status` and `detail`, and frees `detail`.
 static void fail(JNIEnv *env, MMLStatus status, MMLText *detail) {
     jstring reason = string_from(env, mml_text_string(detail));
@@ -367,100 +373,114 @@ static jbyteArray array_from(JNIEnv *env, Buffer *buffer) {
 
 // MARK: Trees
 
-enum { TREE_OPEN = 1, TREE_CLOSE = 2, TREE_DEPTH = 128 };
-
-typedef struct {
-    const uint8_t *data;
-    size_t length;
-    size_t place;
-    bool is_failed;
-} Reader;
-
-static void take(Reader *reader, void *into, size_t count) {
-    if (reader->is_failed || count > reader->length - reader->place) {
-        reader->is_failed = true;
-        memset(into, 0, count);
-        return;
+// `string` as `utf8_from` gives it. Where memory runs out this throws an `OutOfMemoryError`, since a
+// tree without some of its text is another formula. Returns whether it did not.
+static bool tree_text(JNIEnv *env, jstring string, char **owned, MMLString *text) {
+    *text = utf8_from(env, string, owned);
+    if (!string || *owned) return true;
+    if (!(*env)->ExceptionCheck(env)) {
+        jclass error = (*env)->FindClass(env, "java/lang/OutOfMemoryError");
+        if (error) (*env)->ThrowNew(env, error, "the text of a formula");
     }
-    memcpy(into, reader->data + reader->place, count);
-    reader->place += count;
+    return false;
 }
 
-static int32_t take_int(Reader *reader) {
-    int32_t value;
-    take(reader, &value, sizeof value);
-    return value;
+// An `MMLTree`, for `Tree.kt` to hand a tree of the app's over to.
+JNIEXPORT jlong JNICALL Java_com_vocaro_mathmotif_Native_treeNew(JNIEnv *env, jclass type) {
+    (void)env, (void)type;
+    note_stack();
+    return (jlong)(intptr_t)mml_tree_new();
 }
 
-static MMLString take_string(Reader *reader) {
-    MMLString string = {NULL, 0};
-    int32_t length = take_int(reader);
-    if (reader->is_failed || length < 0 || (size_t)length > reader->length - reader->place) {
-        reader->is_failed = true;
-        return string;
+JNIEXPORT void JNICALL Java_com_vocaro_mathmotif_Native_treeFree(JNIEnv *env, jclass type, jlong tree) {
+    (void)env, (void)type;
+    note_stack();
+    mml_tree_free((MMLTree *)(intptr_t)tree);
+}
+
+// Offers the tree the next element, and returns whether it is now open: `mml_tree_open`.
+JNIEXPORT jboolean JNICALL Java_com_vocaro_mathmotif_Native_treeOpen(JNIEnv *env, jclass type, jlong tree, jstring name) {
+    (void)type;
+    note_stack();
+    char *owned;
+    MMLString text;
+    if (!tree_text(env, name, &owned, &text)) return JNI_FALSE;
+    bool is_open = mml_tree_open((MMLTree *)(intptr_t)tree, text);
+    free(owned);
+    return is_open ? JNI_TRUE : JNI_FALSE;
+}
+
+// Gives the element that is open its attributes, a name and then its value for each, and its text.
+JNIEXPORT void JNICALL Java_com_vocaro_mathmotif_Native_treeFill(JNIEnv *env, jclass type, jlong tree, jobjectArray attributes, jstring text) {
+    (void)type;
+    note_stack();
+    MMLTree *open = (MMLTree *)(intptr_t)tree;
+    jsize count = attributes ? (*env)->GetArrayLength(env, attributes) : 0;
+    for (jsize index = 0; index + 1 < count; index += 2) {
+        jstring name = (*env)->GetObjectArrayElement(env, attributes, index);
+        jstring value = (*env)->GetObjectArrayElement(env, attributes, index + 1);
+        char *owned_name = NULL, *owned_value = NULL;
+        MMLString name_text, value_text;
+        bool is_read = tree_text(env, name, &owned_name, &name_text) && tree_text(env, value, &owned_value, &value_text);
+        if (is_read) mml_tree_set_attribute(open, name_text, value_text);
+        free(owned_name);
+        free(owned_value);
+        if (!is_read) return;
+        (*env)->DeleteLocalRef(env, name);
+        (*env)->DeleteLocalRef(env, value);
     }
-    string.data = (const char *)(reader->data + reader->place);
-    string.length = (size_t)length;
-    reader->place += (size_t)length;
-    return string;
+    char *owned;
+    MMLString content;
+    if (!tree_text(env, text, &owned, &content)) return;
+    if (content.length) mml_tree_set_text(open, content);
+    free(owned);
 }
 
-// The tree that `Tree.kt` wrote: each element opens with its name, its attributes, its text and
-// where it stands in its token's text, and closes after its children. NULL for anything else.
-static MMLNode *tree_from(const uint8_t *data, size_t length) {
-    Reader reader = {data, length, 0, false};
-    MMLNode *open[TREE_DEPTH];
-    size_t depth = 0;
-    MMLNode *root = NULL;
-    while (!root && !reader.is_failed && reader.place < reader.length) {
-        uint8_t mark = 0;
-        take(&reader, &mark, 1);
-        if (mark == TREE_OPEN && depth < TREE_DEPTH) {
-            MMLNode *node = mml_node_new(take_string(&reader));
-            if (!node) {
-                reader.is_failed = true;
-                break;
-            }
-            open[depth++] = node;
-            int32_t attributes = take_int(&reader);
-            for (int32_t index = 0; index < attributes && !reader.is_failed; index++) {
-                MMLString name = take_string(&reader);
-                MMLString value = take_string(&reader);
-                mml_node_set_attribute(node, name, value);
-            }
-            MMLString text = take_string(&reader);
-            if (text.length) mml_node_set_text(node, text);
-            int64_t offset;
-            take(&reader, &offset, sizeof offset);
-            if (offset >= 0) mml_node_set_token_text_offset(node, offset);
-        } else if (mark == TREE_CLOSE && depth > 0) {
-            MMLNode *done = open[--depth];
-            if (depth > 0) {
-                mml_node_add_child(open[depth - 1], done);
-            } else {
-                root = done;
-            }
-        } else {
-            reader.is_failed = true;
-        }
+// Places the element that is open, an `malignmark`, in its token's text, in UTF-16 units.
+JNIEXPORT void JNICALL Java_com_vocaro_mathmotif_Native_treeSetTokenTextOffset(JNIEnv *env, jclass type, jlong tree, jlong offset) {
+    (void)env, (void)type;
+    note_stack();
+    mml_tree_set_token_text_offset_utf16((MMLTree *)(intptr_t)tree, offset);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_vocaro_mathmotif_Native_treeWantsChild(JNIEnv *env, jclass type, jlong tree) {
+    (void)env, (void)type;
+    note_stack();
+    return mml_tree_wants_child((MMLTree *)(intptr_t)tree) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_com_vocaro_mathmotif_Native_treeClose(JNIEnv *env, jclass type, jlong tree) {
+    (void)env, (void)type;
+    note_stack();
+    mml_tree_close((MMLTree *)(intptr_t)tree);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_vocaro_mathmotif_Native_treeIsWhole(JNIEnv *env, jclass type, jlong tree) {
+    (void)env, (void)type;
+    note_stack();
+    return mml_tree_is_whole((const MMLTree *)(intptr_t)tree) ? JNI_TRUE : JNI_FALSE;
+}
+
+// The `src`s of the tree's `mglyph`s, each once, in the markup's order.
+JNIEXPORT jobjectArray JNICALL Java_com_vocaro_mathmotif_Native_treeSources(JNIEnv *env, jclass type, jlong tree) {
+    (void)type;
+    note_stack();
+    const MMLTree *made = (const MMLTree *)(intptr_t)tree;
+    size_t count = mml_tree_source_count(made);
+    if (count > INT32_MAX) count = 0;
+    jobjectArray sources = strings_of(env, (jsize)count);
+    for (size_t index = 0; sources && index < count; index++) {
+        jstring source = string_from(env, mml_tree_source(made, index));
+        if (!source) return NULL;
+        (*env)->SetObjectArrayElement(env, sources, (jsize)index, source);
+        (*env)->DeleteLocalRef(env, source);
     }
-    if (root && !reader.is_failed) return root;
-    // An element that is still open is no one's child yet.
-    while (depth > 0) mml_node_free(open[--depth]);
-    mml_node_free(root);
-    return NULL;
+    return sources;
 }
 
-// The tree in a Java array.
-static MMLNode *tree_from_array(JNIEnv *env, jbyteArray array) {
-    if (!array) return NULL;
-    jsize length = (*env)->GetArrayLength(env, array);
-    jbyte *bytes = (*env)->GetByteArrayElements(env, array, NULL);
-    if (!bytes) return NULL;
-    MMLNode *root = tree_from((const uint8_t *)bytes, (size_t)length);
-    (*env)->ReleaseByteArrayElements(env, array, bytes, JNI_ABORT);
-    return root;
-}
+// What a parsed tree is in bytes, for `Tree.decode`: each element opens with its name, its
+// attributes, its text and where it stands in its token's text, and closes after its children.
+enum { TREE_OPEN = 1, TREE_CLOSE = 2 };
 
 typedef struct {
     Buffer *buffer;
@@ -474,8 +494,8 @@ static void put_attribute(void *context, MMLString name, MMLString value) {
     attributes->count++;
 }
 
-// Writes an element as `tree_from` reads one. The parser bounds how deep its trees are.
-static void put_tree(Buffer *buffer, const MMLNode *node, int depth) {
+// Writes an element, which is a child of `token`. The parser bounds how deep its trees are.
+static void put_tree(Buffer *buffer, const MMLNode *node, const MMLNode *token, int depth) {
     put_byte(buffer, TREE_OPEN);
     put_string(buffer, mml_node_name(node));
     size_t count_place = buffer->length;
@@ -484,9 +504,9 @@ static void put_tree(Buffer *buffer, const MMLNode *node, int depth) {
     mml_node_each_attribute(node, &attributes, put_attribute);
     if (!buffer->is_failed) memcpy(buffer->data + count_place, &attributes.count, sizeof attributes.count);
     put_string(buffer, mml_node_text(node));
-    put_long(buffer, mml_node_token_text_offset(node));
-    size_t children = depth < TREE_DEPTH ? mml_node_child_count(node) : 0;
-    for (size_t index = 0; index < children; index++) put_tree(buffer, mml_node_child(node, index), depth + 1);
+    put_long(buffer, mml_node_token_text_offset_utf16(node, token));
+    size_t children = depth < MML_LIMIT_TREE_DEPTH ? mml_node_child_count(node) : 0;
+    for (size_t index = 0; index < children; index++) put_tree(buffer, mml_node_child(node, index), node, depth + 1);
     put_byte(buffer, TREE_CLOSE);
 }
 
@@ -505,7 +525,7 @@ static jbyteArray parse_formula(JNIEnv *env, jbyteArray data, bool latex) {
         return NULL;
     }
     Buffer buffer = {NULL, 0, 0, false};
-    put_tree(&buffer, node, 0);
+    put_tree(&buffer, node, NULL, 0);
     mml_node_free(node);
     return array_from(env, &buffer);
 }
@@ -523,6 +543,22 @@ JNIEXPORT jint JNICALL Java_com_vocaro_mathmotif_Native_features(JNIEnv *env, jc
     (void)env;
     (void)type;
     return (jint)mml_features();
+}
+
+// The core's bounds on untrusted input that `MathLimits` has.
+JNIEXPORT jint JNICALL Java_com_vocaro_mathmotif_Native_limitDepth(JNIEnv *env, jclass type) {
+    (void)env, (void)type;
+    return MML_LIMIT_DEPTH;
+}
+
+JNIEXPORT jint JNICALL Java_com_vocaro_mathmotif_Native_limitNodes(JNIEnv *env, jclass type) {
+    (void)env, (void)type;
+    return MML_LIMIT_NODES;
+}
+
+JNIEXPORT jint JNICALL Java_com_vocaro_mathmotif_Native_limitMarkupBytes(JNIEnv *env, jclass type) {
+    (void)env, (void)type;
+    return MML_LIMIT_MARKUP_BYTES;
 }
 
 JNIEXPORT jbyteArray JNICALL Java_com_vocaro_mathmotif_Native_parse(JNIEnv *env, jclass type, jbyteArray data) {
@@ -626,7 +662,7 @@ JNIEXPORT jlong JNICALL Java_com_vocaro_mathmotif_Native_faceNew(JNIEnv *env, jc
     jlong length = bytes ? (*env)->GetDirectBufferCapacity(env, buffer) : 0;
     if (length <= 0 || index < 0) return 0;
 
-    enum { MOST = 64 };
+    enum { MOST = MML_LIMIT_VARIATIONS };
     jint axis_tags[MOST];
     jdouble axis_values[MOST];
     MMLVariation variations[MOST];
@@ -801,10 +837,10 @@ static void put_layout(Buffer *buffer, const MMLLayout *layout) {
     }
 }
 
-// Lays the tree in `tree` out. `sources` names the images that `mglyph`s have, and `images` has five
+// Lays the `MMLTree` at `tree` out. `sources` names the images that `mglyph`s have, and `images` has five
 // numbers for each: its width, its height, an `MMLStretch`, and its italic correction and its
 // accent's place, NaN for none. `color` is Android's: alpha, red, green and blue, a byte each.
-JNIEXPORT jbyteArray JNICALL Java_com_vocaro_mathmotif_Native_layout(JNIEnv *env, jclass type, jbyteArray tree, jlong fonts, jdouble font_size,
+JNIEXPORT jbyteArray JNICALL Java_com_vocaro_mathmotif_Native_layout(JNIEnv *env, jclass type, jlong tree, jlong fonts, jdouble font_size,
                                                                        jint color, jboolean is_display, jboolean has_script_forms,
                                                                        jdouble device_scale, jobjectArray sources, jdoubleArray images,
                                                                        jdouble maximum_width, jdouble first_row_maximum_width) {
@@ -815,9 +851,8 @@ JNIEXPORT jbyteArray JNICALL Java_com_vocaro_mathmotif_Native_layout(JNIEnv *env
     if (!images || (*env)->GetArrayLength(env, images) < image_count * NUMBERS) image_count = 0;
     MMLImage *placed = image_count ? calloc((size_t)image_count, sizeof *placed) : NULL;
     char **names = image_count ? calloc((size_t)image_count, sizeof *names) : NULL;
-    MMLNode *node = tree_from_array(env, tree);
+    const MMLNode *node = mml_tree_node((const MMLTree *)(intptr_t)tree);
     if (!node || (image_count && (!placed || !names))) {
-        mml_node_free(node);
         free(placed);
         free(names);
         fail(env, MML_STATUS_LIMIT_EXCEEDED, NULL);
@@ -849,7 +884,6 @@ JNIEXPORT jbyteArray JNICALL Java_com_vocaro_mathmotif_Native_layout(JNIEnv *env
     MMLLayout *layout = NULL;
     MMLText *detail = NULL;
     MMLStatus status = mml_layout_new(node, (const MMLFonts *)(intptr_t)fonts, &style, maximum_width, first_row_maximum_width, &layout, &detail);
-    mml_node_free(node);
     for (jsize index = 0; index < image_count; index++) free(names[index]);
     free(names);
     free(placed);
@@ -978,10 +1012,6 @@ JNIEXPORT void JNICALL Java_com_vocaro_mathmotif_Native_catalogFree(JNIEnv *env,
     mml_catalog_free((MMLCatalog *)(intptr_t)catalog);
 }
 
-static jobjectArray strings_of(JNIEnv *env, jsize count) {
-    return (*env)->NewObjectArray(env, count, string_class, NULL);
-}
-
 JNIEXPORT jobjectArray JNICALL Java_com_vocaro_mathmotif_Native_builtinVocabulary(JNIEnv *env, jclass type, jstring language) {
     (void)type;
     note_stack();
@@ -1060,17 +1090,16 @@ JNIEXPORT jobjectArray JNICALL Java_com_vocaro_mathmotif_Native_languages(JNIEnv
     return tags;
 }
 
-// Reads the tree in `tree` aloud: the reading, then the tag of the vocabulary it is in.
-JNIEXPORT jobjectArray JNICALL Java_com_vocaro_mathmotif_Native_read(JNIEnv *env, jclass type, jbyteArray tree, jstring locale, jlong catalog) {
+// Reads the `MMLTree` at `tree` aloud: the reading, then the tag of the vocabulary it is in.
+JNIEXPORT jobjectArray JNICALL Java_com_vocaro_mathmotif_Native_read(JNIEnv *env, jclass type, jlong tree, jstring locale, jlong catalog) {
     (void)type;
     note_stack();
-    MMLNode *node = tree_from_array(env, tree);
+    const MMLNode *node = mml_tree_node((const MMLTree *)(intptr_t)tree);
     char *owned;
     MMLString tag = utf8_from(env, locale, &owned);
     MMLText *language = NULL;
     MMLText *text = mml_node_read(node, tag, (const MMLCatalog *)(intptr_t)catalog, &language);
     free(owned);
-    mml_node_free(node);
     jobjectArray reading = strings_of(env, 2);
     jstring said = reading ? string_from(env, mml_text_string(text)) : NULL;
     jstring spoken = said ? string_from(env, mml_text_string(language)) : NULL;

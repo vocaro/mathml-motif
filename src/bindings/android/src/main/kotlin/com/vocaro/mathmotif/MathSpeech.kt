@@ -245,7 +245,7 @@ class MathVocabularyCatalog(vocabularies: List<MathVocabulary>) {
 
 internal object MathSpeech {
     fun read(node: MathMLNode, locale: String, vocabularies: MathVocabularyCatalog): MathReading {
-        val reading = Native.read(Tree.encode(node).bytes, locale, vocabularies.pointer)
+        val reading = Tree.handed(node) { Native.read(it, locale, vocabularies.pointer) }
         // The core's catalog is in use until here.
         Reference.reachabilityFence(vocabularies)
         return if (reading == null) MathReading("", "en") else MathReading(reading[0], reading[1])
