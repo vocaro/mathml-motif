@@ -96,6 +96,62 @@ TEST(shared_external_corpus_is_bounded_and_repeatable) {
   std::cout << "Shared external corpus: " << accepted << " layouts, " << rejected << " expected rejections" << std::endl;
 }
 
+TEST(shared_trees) {
+  std::ifstream file(root + "/tests/fixtures/ExternalFixtures/layout/shared-trees.tsv", std::ios::binary);
+  CHECK(static_cast<bool>(file));
+  std::string line;
+  std::size_t layouts = 0, refusals = 0;
+  while (std::getline(file, line)) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    const auto fields = split_fixture(line, '\t');
+    CHECK_EQ(fields.size(), 12u);
+    if (fields.size() != 12u) continue;
+    const auto repeated = [&fields](std::size_t text, std::size_t count) {
+      std::string result;
+      const std::size_t repeat = std::stoul(fields[count]);
+      result.reserve(repeat * fields[text].size());
+      for (std::size_t i = 0; i < repeat; i++) result += fields[text];
+      return result;
+    };
+    Node leaf(fields[6]);
+    leaf.text = repeated(7, 8);
+    if (fields[9] != "-") leaf.attributes[fields[9]] = repeated(10, 11);
+    // One leaf, as often as the case says.
+    Node body(fields[4]);
+    body.children.assign(std::stoul(fields[5]), leaf);
+    for (std::size_t level = std::stoul(fields[3]); level > 0; level--) {
+      Node parent("mrow");
+      parent.children.push_back(std::move(body));
+      body = std::move(parent);
+    }
+    Node tree("math");
+    tree.children.push_back(std::move(body));
+    std::string outcome;
+    try {
+      const Layout layout(tree, style());
+      outcome = "layout";
+      layouts++;
+    } catch (const InvalidMarkup &) {
+      outcome = "invalid";
+      refusals++;
+    } catch (const LimitExceeded &) {
+      outcome = "limit";
+      refusals++;
+    } catch (const Unsupported &) {
+      outcome = "unsupported";
+      refusals++;
+    }
+    if (fields[1] != outcome) report(__FILE__, __LINE__, fields[0] + ": expected " + fields[1] + ", got " + outcome);
+    if (fields[2] != "-") {
+      const std::string reading = read(tree).text;
+      if (fields[2] != reading) report(__FILE__, __LINE__, fields[0] + ": read as \"" + reading + "\", not \"" + fields[2] + "\"");
+    }
+  }
+  CHECK_EQ(layouts, 7u);
+  CHECK_EQ(refusals, 8u);
+  std::cout << "Shared tree fixture: " << layouts << " layouts, " << refusals << " typed refusals" << std::endl;
+}
+
 TEST(shared_adversarial_markup) {
   std::ifstream file(root + "/tests/fixtures/ExternalFixtures/layout/shared-adversarial.tsv", std::ios::binary);
   CHECK(static_cast<bool>(file));
