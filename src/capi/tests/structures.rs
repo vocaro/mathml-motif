@@ -98,10 +98,11 @@ fn a_64_bit_system_has_these_sizes_and_places() {
         .collect();
     assert!(different.is_empty(), "size, alignment and the offset of each field:\n{}", different.join("\n"));
     for value in enums() {
-        assert_eq!((value.size, value.number), (4, value.expected), "{}", value.last);
+        assert_eq!((value.size, value.number), (4, value.expected), "{} and its last value, {}", value.name, value.last);
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn is_of_a_name(character: char) -> bool {
     character.is_alphanumeric() || character == '_'
 }
