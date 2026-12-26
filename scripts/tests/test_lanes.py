@@ -7,6 +7,7 @@ skip the gate, so the checks lane takes every path, and these tests fail for a t
 names: say which lanes read a new path before it lands. `testLanes.selects` says where each lane's tests are,
 which chooses nothing."""
 import ast
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -80,9 +81,11 @@ STEP_RUNS = {
 }
 # The same for the lanes whose commands are not the gate's.
 LANE_RUNS = {
-    "docs": set(), "rust": {"Rust"}, "gate-platform": {"Kotlin", "C#", "C++"},
+    "docs": set(), "rust": {"Rust"}, "gate-platform": {"Kotlin", "C#", "C++", "Rust"},
     "external-debug": {"Swift"}, "external-release": {"Swift"},
 }
+# A file that a Rust source takes in when it is compiled.
+INCLUDED = re.compile(r'\binclude_(?:str|bytes)!\(\s*"([^"]+)"')
 # Where the platform gate's Android tests are, of which it leaves out the classes it names.
 ANDROID_TESTS = "src/bindings/android/src/androidTest/kotlin/com/vocaro/mathmotif/"
 EVERY_LANE = [CHECKS, "gate-platform", "gate"]
@@ -324,7 +327,24 @@ class LaneTests(unittest.TestCase):
         members = sorted(f"src/{member}/" for member in workspace["members"])
         for lane in ("rust", "gate-rust-core"):
             self.assertEqual(sorted(self.selects[lane]), members, lane)
+        # The platform gate runs them on its Android emulator, beside the tests of the bindings.
+        self.assertEqual([member for member in members if not under(member, self.selects["gate-platform"])], [])
         self.assertEqual([path for path in self.tests["Rust"] if not under(path, members)], [])
+
+    def test_a_file_that_a_rust_source_includes_is_an_input_of_every_lane_that_runs_the_rust_tests(self):
+        """The compiler reads it wherever the tests are built: on this Mac for the gate lane, and for the
+        Android emulator of the platform gate."""
+        included = {os.path.normpath(Path(source).parent / target)
+                    for source in tracked("*.rs")
+                    for target in INCLUDED.findall((ROOT / source).read_text(encoding="utf-8"))}
+        self.assertIn("doc/supported-attributes.md", included)
+        self.assertEqual(sorted(included - set(self.files)), [])
+        runners = [lane for lane in self.queue if "Rust" in self.runs(lane)]
+        self.assertEqual(runners, ["gate-platform", "gate"])
+        self.assertEqual({path: [lane for lane in runners if not self.matched(lane, path)] for path in included
+                          if not all(self.matched(lane, path) for lane in runners)}, {},
+                         "Rust sources include these files, and the inputs in queuekeeper.json of these lanes, "
+                         "which build the Rust tests, lack them")
 
     def test_a_test_that_a_gate_lane_runs_is_an_input_of_one_that_runs_it(self):
         for kind, tests in self.tests.items():
@@ -342,12 +362,14 @@ class LaneTests(unittest.TestCase):
                 ("src/core/src/layout/mod.rs", both), ("src/core/tests/layout.rs", both), ("src/Cargo.lock", both),
                 ("src/capi/include/math_motif.h", both), ("tests/fixtures/core/swift-speech.jsonl", both),
                 ("scripts/gate.py", both), ("scripts/fetch-test-fonts.sh", both), (".gitignore", both),
+                # The document that a test of the core includes: every lane that builds the Rust tests.
+                ("doc/supported-attributes.md", both),
                 # Every lane's own command.
                 ("queuekeeper.json", both),
                 # The Swift package, its tests and the validation tools: not the Android and Windows bindings.
                 ("Package.swift", apple), ("src/bindings/apple/Sources/MathMotif/MathBox.swift", apple),
                 ("tests/apple/MathMotifTests.swift", apple), ("tools/externalvalidation/compare.py", apple),
-                ("doc/supported-attributes.md", apple), ("README.md", apple),
+                ("README.md", apple),
                 # The workspace's Windows crate, which the Rust tests and the Windows bindings both build.
                 ("src/bindings/windows/native/src/lib.rs", both),
                 # The Android and Windows bindings: not the Swift suites.
@@ -393,7 +415,7 @@ class LaneTests(unittest.TestCase):
                           for key in excluded},
                          {"README.md": sorted([CHECKS, "gate"]),
                           "CHANGELOG.md": [CHECKS],
-                          "doc/supported-attributes.md": sorted([CHECKS, "gate"]),
+                          "doc/supported-attributes.md": sorted(EVERY_LANE),
                           "doc/user-guide.md": [CHECKS],
                           "doc/binding-parity.md": [CHECKS],
                           "doc/examples/native/README.md": [CHECKS],
