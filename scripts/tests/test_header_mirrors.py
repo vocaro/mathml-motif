@@ -52,10 +52,9 @@ NOT_IN_CSHARP = {
     "mml_layout_commands", "mml_layout_face_count", "mml_layout_face",
     # C# asks a library for the number of its interface, and for nothing else about it.
     "mml_version", "mml_features",
-    # C# builds its tree node by node, with offsets in bytes.
-    "mml_tree_new", "mml_tree_free", "mml_tree_open", "mml_tree_set_attribute", "mml_tree_set_text", "mml_tree_set_token_text_offset",
-    "mml_tree_set_token_text_offset_utf16", "mml_tree_wants_child", "mml_tree_close", "mml_tree_node", "mml_tree_is_whole",
-    "mml_tree_source_count", "mml_tree_source", "mml_node_token_text_offset_utf16",
+    # C# hands its tree over through an `MMLTree` and not node by node, with offsets in UTF-16 units.
+    "mml_node_new", "mml_node_set_attribute", "mml_node_set_text", "mml_node_set_token_text_offset", "mml_node_add_child",
+    "mml_node_token_text_offset", "mml_tree_set_token_text_offset",
 }
 
 # Each number that a header defines, and where a binding states it again: the file, and the text that

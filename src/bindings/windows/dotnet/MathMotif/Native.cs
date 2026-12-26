@@ -20,6 +20,7 @@ internal enum MMLStatus : int
 
 // Opaque: only ever pointed to.
 internal struct MMLNode { }
+internal struct MMLTree { }
 internal struct MMLText { }
 internal struct MMLFace { }
 internal struct MMLFonts { }
@@ -195,22 +196,7 @@ internal static unsafe class Native
     public static extern MMLStatus mml_node_parse_latex(byte* data, nuint length, MMLNode** result, MMLText** detail);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    public static extern MMLNode* mml_node_new(MMLString name);
-
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     public static extern void mml_node_free(MMLNode* node);
-
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void mml_node_set_attribute(MMLNode* node, MMLString name, MMLString value);
-
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void mml_node_set_text(MMLNode* node, MMLString text);
-
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void mml_node_set_token_text_offset(MMLNode* node, long offset);
-
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void mml_node_add_child(MMLNode* parent, MMLNode* child);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     public static extern MMLString mml_node_name(MMLNode* node);
@@ -219,7 +205,7 @@ internal static unsafe class Native
     public static extern MMLString mml_node_text(MMLNode* node);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    public static extern long mml_node_token_text_offset(MMLNode* node);
+    public static extern long mml_node_token_text_offset_utf16(MMLNode* node, MMLNode* token);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     public static extern void mml_node_each_attribute(MMLNode* node, void* context, delegate* unmanaged<void*, MMLString, MMLString, void> visit);
@@ -229,6 +215,42 @@ internal static unsafe class Native
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     public static extern MMLNode* mml_node_child(MMLNode* node, nuint index);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    public static extern MMLTree* mml_tree_new();
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void mml_tree_free(MMLTree* tree);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    public static extern byte mml_tree_open(MMLTree* tree, MMLString name);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void mml_tree_set_attribute(MMLTree* tree, MMLString name, MMLString value);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void mml_tree_set_text(MMLTree* tree, MMLString text);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void mml_tree_set_token_text_offset_utf16(MMLTree* tree, long offset);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    public static extern byte mml_tree_wants_child(MMLTree* tree);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void mml_tree_close(MMLTree* tree);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    public static extern MMLNode* mml_tree_node(MMLTree* tree);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    public static extern byte mml_tree_is_whole(MMLTree* tree);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    public static extern nuint mml_tree_source_count(MMLTree* tree);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    public static extern MMLString mml_tree_source(MMLTree* tree, nuint index);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     public static extern MMLFace* mml_face_new(MMLFontData data, uint index, MMLVariation* variations, nuint variationCount);
