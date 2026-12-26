@@ -1,0 +1,15 @@
+depth-at	layout	1	61	mrow	1	mn	1	1	-	-	0
+depth-past	limit		62	mrow	1	mn	1	1	-	-	0
+depth-far-past	limit		5000	mrow	1	mn	1	1	-	-	0
+nodes-at	layout		0	mrow	19998	mspace	-	0	-	-	0
+nodes-past	limit		0	mrow	19999	mspace	-	0	-	-	0
+text-at	layout	-	0	mrow	1	mtext	a	50000	mathsize	0.5px	1
+text-past	limit		0	mrow	1	mtext	a	50001	mathsize	0.5px	1
+text-pairs-at	layout	-	0	mrow	1	mtext	𝒜	25000	mathsize	0.5px	1
+text-pairs-past	limit		0	mrow	1	mtext	𝒜	25001	mathsize	0.5px	1
+handed-nodes-at	layout	1	0	maction	79998	mn	1	1	-	-	0
+handed-nodes-past	limit	1	0	maction	79999	mn	1	1	-	-	0
+handed-bytes-at	layout	1	0	mrow	1	mn	1	1	class	a	4194298
+handed-bytes-past	limit	1	0	mrow	1	mn	1	1	class	a	4194299
+handed-pairs-at	layout	1	0	mrow	1	mn	1	1	class	é	2097149
+handed-pairs-past	limit	1	0	mrow	1	mn	1	1	class	é	2097150

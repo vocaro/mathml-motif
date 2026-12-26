@@ -35,7 +35,24 @@ character mutations of six XML and LaTeX seeds, generated with a pseudorandom
 seed of `0x4d415448`. The cases are checked in so that every binding encounters
 identical inputs without relying on language-specific random number generators.
 
-`src/core/tests/shared_fixtures.rs` runs both files in the core's own tests. The core draws no
-pixels, so that test checks the ink of the drawing commands instead. Every line must be a case: the
-files have no comments or blank lines. The number of cases is in that test and in the test of each
-binding (Swift, Kotlin, C# and C++), so change all five when adding or removing one.
+`shared-trees.tsv` has trees that each binding builds from its own nodes, with no markup: one at
+each bound on a formula and on a tree that an app builds, and one past it. Each tab-separated row
+has a case ID, the expected outcome, the English reading (`-` means not checked, and an empty field
+means that nothing is read), the number of `mrow` elements nested between the `math` root and the
+parent, the parent's name, how often the parent lists the leaf, the leaf's name, a fragment of the
+leaf's text and its repeat count, and the name of the leaf's attribute (`-` means none), a fragment
+of its value and its repeat count. The parent lists one leaf node again and again, as an app's tree
+may list one node under many parents, where the binding has nodes that can be shared.
+
+A `layout` case must lay out and a `limit` case must report the public resource-limit error. The
+reading is checked for both: a tree past a bound is read without what is past it. The `text` cases
+set a small `mathsize`, which keeps their width inside its own bound. The `handed` cases are at
+the bounds on what is handed to the core: an `maction` draws one child and is handed all of them,
+and an attribute counts by its bytes of UTF-8.
+
+`src/core/tests/shared_fixtures.rs` runs `shared-layout.tsv` and `shared-adversarial.tsv` in the
+core's own tests. The core draws no pixels, so that test checks the ink of the drawing commands
+instead. `src/capi/tests/tree.rs` runs `shared-trees.tsv` through the C interface, where a host's
+tree is handed over. Every line must be a case: the files have no comments or blank lines. The
+number of cases is in the Rust test and in the test of each binding (Swift, Kotlin, C# and C++), so
+change all five when adding or removing one.

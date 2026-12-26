@@ -586,3 +586,89 @@ fn a_tree_is_handed_over_in_order() {
         mml_tree_free(tree);
     }
 }
+
+/// How many cases `shared-trees.tsv` has. Each binding's test has the same number, so a case that is
+/// added or removed changes it in all five.
+const TREE_CASES: usize = 15;
+
+/// One line of `shared-trees.tsv`, which the README.md beside it describes.
+struct Case {
+    id: String,
+    lays_out: bool,
+    /// What the tree is read as, for a case that says.
+    reading: Option<String>,
+    tree: Rc<Host>,
+}
+
+/// The cases of `shared-trees.tsv`. A line that does not read as one fails with its number.
+fn cases() -> Vec<Case> {
+    let name = "shared-trees.tsv";
+    let file = std::fs::read_to_string(common::repository().join("tests/fixtures/ExternalFixtures/layout").join(name)).unwrap();
+    let case = |(index, line): (usize, &str)| {
+        let place = format!("{name}:{}", index + 1);
+        let fields: Vec<&str> = line.split('\t').collect();
+        let [id, outcome, reading, depth, parent, count, leaf, text, repeats, attribute, value, times] = fields[..] else { panic!("{place}: {} fields, not 12", fields.len()) };
+        let number = |field: &str| field.parse::<usize>().unwrap_or_else(|_| panic!("{place}: {field:?} is not a count"));
+        let lays_out = match outcome {
+            "layout" => true,
+            "limit" => false,
+            _ => panic!("{place}: unknown outcome {outcome:?}"),
+        };
+        let mut leaf = Host { name: leaf.into(), text: text.repeat(number(repeats)), ..Host::default() };
+        if attribute != "-" {
+            leaf.attributes.push((attribute.into(), value.repeat(number(times))));
+        }
+        // One leaf, listed as often as the case says.
+        let body = Host::new(parent, vec![Rc::new(leaf); number(count)]);
+        let tree = Host::new("math", vec![(0..number(depth)).fold(body, |child, _| Host::new("mrow", vec![child]))]);
+        Case { id: id.into(), lays_out, reading: (reading != "-").then(|| reading.into()), tree }
+    };
+    file.lines().enumerate().map(case).collect()
+}
+
+/// The trees that the tests of every binding build from their own nodes and lay out: one at each bound
+/// on a formula and on a host's tree, and one past it.
+#[test]
+fn shared_trees_have_their_outcome() {
+    let cases = cases();
+    assert_eq!(cases.len(), TREE_CASES, "shared-trees.tsv: change the count here and in the four bindings' tests");
+    // Ahem, as the Kotlin, C# and C++ tests lay the trees out, and a math font, as the Swift tests do.
+    let ahem = {
+        let bytes = std::fs::read(common::repository().join("tests/fixtures/ExternalFixtures/fonts/Ahem.ttf")).unwrap();
+        let data = MMLFontData { bytes: bytes.as_ptr(), length: bytes.len(), release: None, ink: None, outline: None, context: null_mut() };
+        let face = unsafe { mml_face_new(data, 0, null(), 0) };
+        let fonts = unsafe { mml_fonts_new(&face, 1, null()) };
+        unsafe { mml_face_release(face) };
+        fonts
+    };
+    let math = fonts();
+    let style = mml_style(20.0);
+    let (mut layouts, mut refusals) = (0, 0);
+    for case in &cases {
+        for units in [Units::Utf8, Units::Utf16] {
+            let tree = handed(&case.tree, units);
+            let node = unsafe { mml_tree_node(tree) };
+            for fonts in [ahem, math] {
+                // A binding refuses a tree that is not whole without laying it out.
+                let lays_out = unsafe { mml_tree_is_whole(tree) } && {
+                    let mut layout = null_mut();
+                    let status = unsafe { mml_layout_new(node, fonts, &style, f64::INFINITY, f64::NAN, &mut layout, null_mut()) };
+                    unsafe { mml_layout_free(layout) };
+                    assert!(matches!(status, MMLStatus::Ok | MMLStatus::LimitExceeded), "{}: {status:?}", case.id);
+                    status == MMLStatus::Ok
+                };
+                assert_eq!(lays_out, case.lays_out, "{}", case.id);
+                if lays_out { layouts += 1 } else { refusals += 1 }
+            }
+            if let Some(expected) = &case.reading {
+                assert_eq!(&reading(node), expected, "{}", case.id);
+            }
+            unsafe { mml_tree_free(tree) };
+        }
+    }
+    assert!(layouts >= 24 && refusals >= 24, "{layouts} layouts, {refusals} refusals");
+    unsafe {
+        mml_fonts_free(ahem);
+        mml_fonts_free(math);
+    }
+}
