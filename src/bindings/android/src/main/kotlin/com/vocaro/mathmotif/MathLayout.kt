@@ -120,29 +120,30 @@ class MathLayout @JvmOverloads @Throws(MathLayoutException::class) constructor(
     init {
         // A font that the core cannot read is as one that is not there.
         val fonts = style.font?.let(Fonts::with) ?: Fonts.with(null) ?: throw MathLayoutException.InvalidMarkup("font")
-        val tree = Tree.encode(root)
-        if (!tree.isWhole) throw MathLayoutException.LimitExceeded()
         val images = LinkedHashMap<String, MathImage>()
-        style.imageProvider?.let { provider ->
-            for (source in tree.sources) provider.image(source)?.let { images[source] = it }
-        }
-        // Five numbers for each image, as the JNI layer's `layout` says.
-        val numbers = DoubleArray(5 * images.size)
-        images.values.forEachIndexed { index, image ->
-            numbers[5 * index] = image.logicalSize.width.toDouble()
-            numbers[5 * index + 1] = image.logicalSize.height.toDouble()
-            numbers[5 * index + 2] = when (image.stretchDirection) {
-                MathImageStretchDirection.HORIZONTAL -> 1.0
-                MathImageStretchDirection.VERTICAL -> 2.0
-                null -> 0.0
+        val bytes = Tree.handed(root) { tree ->
+            if (!Native.treeIsWhole(tree)) throw MathLayoutException.LimitExceeded()
+            style.imageProvider?.let { provider ->
+                for (source in Native.treeSources(tree).orEmpty()) provider.image(source)?.let { images[source] = it }
             }
-            numbers[5 * index + 3] = image.italicCorrection?.toDouble() ?: Double.NaN
-            numbers[5 * index + 4] = image.topAccentAttachment?.toDouble() ?: Double.NaN
+            // Five numbers for each image, as the JNI layer's `layout` says.
+            val numbers = DoubleArray(5 * images.size)
+            images.values.forEachIndexed { index, image ->
+                numbers[5 * index] = image.logicalSize.width.toDouble()
+                numbers[5 * index + 1] = image.logicalSize.height.toDouble()
+                numbers[5 * index + 2] = when (image.stretchDirection) {
+                    MathImageStretchDirection.HORIZONTAL -> 1.0
+                    MathImageStretchDirection.VERTICAL -> 2.0
+                    null -> 0.0
+                }
+                numbers[5 * index + 3] = image.italicCorrection?.toDouble() ?: Double.NaN
+                numbers[5 * index + 4] = image.topAccentAttachment?.toDouble() ?: Double.NaN
+            }
+            Native.layout(
+                tree, fonts.pointer, style.fontSize.toDouble(), style.color, style.isDisplay, true, style.mathDeviceScale?.toDouble() ?: 0.0,
+                images.keys.toTypedArray(), numbers, maximumWidth.toDouble(), firstRowMaximumWidth?.toDouble() ?: Double.NaN,
+            )
         }
-        val bytes = Native.layout(
-            tree.bytes, fonts.pointer, style.fontSize.toDouble(), style.color, style.isDisplay, true, style.mathDeviceScale?.toDouble() ?: 0.0,
-            images.keys.toTypedArray(), numbers, maximumWidth.toDouble(), firstRowMaximumWidth?.toDouble() ?: Double.NaN,
-        )
         val input = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         width = input.double.toFloat()
         ascent = input.double.toFloat()

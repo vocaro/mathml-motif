@@ -121,8 +121,9 @@ sealed class MathLayoutException(message: String) : Exception(message) {
     class InvalidMarkup(val reason: String) : MathLayoutException("invalid markup: $reason")
 }
 
-/** The core's bounds on untrusted input that the package states too. */
+/** The core's bounds on untrusted input, as its header has them. */
 internal object MathLimits {
-    const val DEPTH = 64
-    const val NODES = 20_000
+    val DEPTH = Native.limitDepth()
+    val NODES = Native.limitNodes()
+    val MARKUP_BYTES = Native.limitMarkupBytes()
 }
