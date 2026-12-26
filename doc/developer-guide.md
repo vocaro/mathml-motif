@@ -52,7 +52,7 @@ The wrapper is `src/bindings/apple/Sources/MathMotif/RustCore`. It copies the tr
 
 To try changes in an app, add the checkout as a local Swift package after building the core. The local dependency takes precedence over a dependency with the same package identity from a remote URL. SwiftPM may warn about the duplicate.
 
-In a tree that a host builds, one list of children may be under many parents. The core has every element apart, so the wrapper hands over at most four times the node bound, and refuses to lay out more.
+In a tree that a host builds, one list of children may be under many parents. The core has every element apart, so the `MMLTree` that the wrapper hands a tree over through takes at most four times the node bound, and the wrapper refuses to lay out a tree with more.
 
 ### Consumer check
 

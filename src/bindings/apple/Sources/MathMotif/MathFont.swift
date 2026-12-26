@@ -1,3 +1,4 @@
+import CMathMotif
 import CoreGraphics
 import CoreText
 import Foundation
@@ -26,7 +27,7 @@ final class MathFont: @unchecked Sendable {
     /// math font, else a serif fallback.
     static func named(_ name: String?, variations: [UInt32: CGFloat] = [:]) -> MathFont {
         // Include every effective instance/configuration input; cached fonts are immutable.
-        let axes = variations.filter { $0.value.isFinite }.sorted { $0.key < $1.key }.prefix(64)
+        let axes = variations.filter { $0.value.isFinite }.sorted { $0.key < $1.key }.prefix(Int(MML_LIMIT_VARIATIONS))
         let key = (name ?? "") + "|" + axes.map { "\($0.key)=\($0.value)" }.joined(separator: ",")
         cacheLock.lock(); defer { cacheLock.unlock() }
         if let font = cache[key] { return font }
