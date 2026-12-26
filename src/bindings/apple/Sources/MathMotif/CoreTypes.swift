@@ -1,12 +1,13 @@
+import CMathMotif
 import CoreGraphics
 import Foundation
 
-/// The core's bounds on untrusted input that the package states too.
+/// The core's bounds on untrusted input, as its header has them.
 enum MathLimits {
-    static let depth = 64
-    static let nodes = 20_000
-    static let textLength = 50_000
-    static let extent: CGFloat = 50_000
+    static let depth = Int(MML_LIMIT_DEPTH)
+    static let nodes = Int(MML_LIMIT_NODES)
+    static let textLength = Int(MML_LIMIT_TEXT_LENGTH)
+    static let extent = CGFloat(MML_LIMIT_EXTENT)
 }
 
 struct MathLines {
