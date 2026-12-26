@@ -6,20 +6,22 @@
 //
 // Every `mml_*_free` and `mml_face_release` accepts NULL. Other functions given NULL for an object
 // do nothing, and return zero, NULL or MML_STATUS_INVALID_ARGUMENT, except that
-// `mml_node_add_child` without a parent frees the child, `mml_node_token_text_offset` returns -1,
-// and NULL for a catalog is the built-in vocabularies. What a function returns as a `const` pointer
-// or an MMLString, other than a face to release, belongs to the object it came from. It lasts as
-// long as that does, or until that is changed: `mml_node_set_text`, `mml_node_set_attribute`,
-// `mml_node_add_child` and `mml_text_append` may replace or move what was lent before.
+// `mml_node_add_child` without a parent frees the child, `mml_node_token_text_offset` and
+// `mml_node_token_text_offset_utf16` return -1, and NULL for a catalog is the built-in
+// vocabularies. What a function returns as a `const` pointer or an MMLString, other than a face to
+// release, belongs to the object it came from. It lasts as long as that does, or until that is
+// changed: `mml_node_set_text`, `mml_node_set_attribute`, `mml_node_add_child` and
+// `mml_text_append` may replace or move what was lent before.
 //
 // Where the library takes the number of an enum's value from a host, in an argument or in a
 // structure that the host fills, any number is safe: the place says what comes of one that is none
 // of the values.
 //
-// Objects may be used from several threads at once, except an MMLNode that is being changed and an
-// MMLText that is being added to. No function keeps what it is given after it returns, except as it
-// says. A callback must return: it may not throw or jump past its caller. It may call this library,
-// but may not change or free what the function that called it was given.
+// Objects may be used from several threads at once, except an MMLNode that is being changed, an
+// MMLTree that is being handed an element and an MMLText that is being added to. No function keeps
+// what it is given after it returns, except as it says. A callback must return: it may not throw
+// or jump past its caller. It may call this library, but may not change or free what the function
+// that called it was given.
 //
 // A defect in the library that the library catches does not end the process. The function returns
 // MML_STATUS_INTERNAL where it returns a status, and elsewhere what it returns when it has nothing:
@@ -36,7 +38,46 @@
 
 // The number of the interface that this header declares. It differs between any two versions of the
 // interface whose declarations differ, in this header or in math_motif_windows.h.
-#define MML_ABI_VERSION 2
+#define MML_ABI_VERSION 3
+
+// How many elements deep a formula may be. `mml_node_parse` and `mml_layout_new` refuse a deeper
+// one with `MML_STATUS_LIMIT_EXCEEDED`, and a reading leaves out what is deeper.
+#define MML_LIMIT_DEPTH 64
+
+// How many elements a formula may have, those inside tokens included.
+#define MML_LIMIT_NODES 20000
+
+// How many UTF-16 units of token text a formula may have.
+#define MML_LIMIT_TEXT_LENGTH 50000
+
+// How many grid positions and cell comparisons the tables of a formula may take, spans included.
+#define MML_LIMIT_TABLE_WORK 200000
+
+// How many UTF-16 units of text and parts of rows one pass of breaking text into lines may shape
+// and assemble.
+#define MML_LIMIT_TEXT_WORK 2000000
+
+// How many points the width, the ascent or the descent of a formula may reach.
+#define MML_LIMIT_EXTENT 50000
+
+// How many bytes of markup `mml_node_parse` and `mml_node_parse_latex` read.
+#define MML_LIMIT_MARKUP_BYTES 4194304
+
+// How many variation settings `mml_face_new` reads.
+#define MML_LIMIT_VARIATIONS 64
+
+// How many elements deep an `MMLTree` takes a host's tree: past `MML_LIMIT_DEPTH`, so that the
+// library refuses to lay out a tree that is too deep, and reads it aloud without what is deeper,
+// as it does one that was parsed.
+#define MML_LIMIT_TREE_DEPTH 66
+
+// How many elements an `MMLTree` takes: several times `MML_LIMIT_NODES`, since not every element
+// of a tree is laid out or read.
+#define MML_LIMIT_TREE_NODES 80000
+
+// How many bytes of text, attribute names and attribute values an `MMLTree` takes: as much as
+// the parser reads.
+#define MML_LIMIT_TREE_BYTES 4194304
 
 // What came of parsing or laying out.
 typedef enum MMLStatus {
@@ -317,6 +358,30 @@ typedef struct MMLNode MMLNode;
 
 // Text that the caller owns, or that a callback writes.
 typedef struct MMLText MMLText;
+
+// A tree that a host hands over from a tree of its own, one element at a time. It takes what the
+// library draws and reads and nothing else, and no more than the bounds on untrusted input allow,
+// however large the host's tree is: there, one list of children may be under many parents, which
+// takes memory once, and here each element is apart.
+//
+// Walk the host's tree in document order, without recursing if it may be deeper than the thread
+// has stack for:
+//
+// - `mml_tree_open` for an element. Where it returns false the tree has all that it needs of the
+//   element, and the walk goes on with the element's next sibling.
+// - Where it returns true, `mml_tree_set_attribute` for each attribute, `mml_tree_set_text` and, for
+//   an `malignmark` in a token, `mml_tree_set_token_text_offset`, all before the first child.
+// - Before each child, `mml_tree_wants_child`. Where it returns false, pass over the children
+//   that are left.
+// - `mml_tree_close`, once for each `mml_tree_open` that returned true.
+//
+// `mml_tree_node` then lends the tree, for `mml_layout_new` and `mml_node_read`. Lay it out only if
+// `mml_tree_is_whole`. Ask the host for the image of each `mml_tree_source`, for `MMLStyle.images`.
+//
+// Of `none`, `mprescripts` and an annotation the tree keeps the name alone, and of a `semantics`
+// the children up to the one that stands for it and the annotation of Presentation MathML that
+// may be drawn in that one's place.
+typedef struct MMLTree MMLTree;
 
 // Text that belongs to someone else.
 typedef struct MMLString {
@@ -640,6 +705,10 @@ struct MMLString mml_node_text(const struct MMLNode *node);
 // Where an `malignmark` stands in its token's text, in bytes of UTF-8, or -1.
 int64_t mml_node_token_text_offset(const struct MMLNode *node);
 
+// Where an `malignmark` stands in the text of `token`, the element that it is a child of, in UTF-16
+// units, or -1.
+int64_t mml_node_token_text_offset_utf16(const struct MMLNode *node, const struct MMLNode *token);
+
 // Calls `visit` with each attribute's local name and value, in the order of their names.
 void mml_node_each_attribute(const struct MMLNode *node,
                              void *context,
@@ -652,9 +721,61 @@ size_t mml_node_child_count(const struct MMLNode *node);
 // The child at `index`, NULL past the last. It belongs to `node`.
 const struct MMLNode *mml_node_child(const struct MMLNode *node, size_t index);
 
-// The face at `index` of a font file or collection, with at most 64 variation settings; those with
-// values that are not finite are dropped. NULL when it is no font. Release it with
-// `mml_face_release`.
+// A tree to hand a host's tree over to. Free it with `mml_tree_free`.
+struct MMLTree *mml_tree_new(void);
+
+// Frees a tree, with the node and the strings that it lent.
+void mml_tree_free(struct MMLTree *tree);
+
+// Offers the next element in document order: the root first, then a child of the element that is
+// open. Returns whether the element is now open, to be given what it has and then closed with
+// `mml_tree_close`. False means that the tree has all that it needs of the element, which may be
+// its name alone or nothing. A tree has one root.
+bool mml_tree_open(struct MMLTree *tree, struct MMLString name);
+
+// Sets the attribute with this local name of the element that is open.
+void mml_tree_set_attribute(struct MMLTree *tree, struct MMLString name, struct MMLString value);
+
+// Sets the text of the element that is open, a token, as `mml_node_set_text` does.
+void mml_tree_set_text(struct MMLTree *tree, struct MMLString text);
+
+// Places the element that is open, an `malignmark`, in the text of the token it is a child of, in
+// bytes of UTF-8 from its start. The place is kept within the text, so a negative offset is its
+// start, and one inside a character is before that character. Without this call the mark stands
+// after the text.
+void mml_tree_set_token_text_offset(struct MMLTree *tree, int64_t offset);
+
+// As `mml_tree_set_token_text_offset`, for an offset in UTF-16 units. One inside a surrogate pair is
+// before that pair.
+void mml_tree_set_token_text_offset_utf16(struct MMLTree *tree,
+                                          int64_t offset);
+
+// Whether the element that is open takes another child. Ask before each child that the host has
+// for it, and after its attributes: false means that the tree has no use for the children that are
+// left, or is past its bounds.
+bool mml_tree_wants_child(struct MMLTree *tree);
+
+// Closes the element that is open. The one it is a child of is open again.
+void mml_tree_close(struct MMLTree *tree);
+
+// The tree, once its root is closed, and NULL before. It belongs to `tree`.
+const struct MMLNode *mml_tree_node(const struct MMLTree *tree);
+
+// Whether the tree has all of the host's tree that the library draws or reads: false once it has
+// taken more than `MML_LIMIT_TREE_NODES` elements or `MML_LIMIT_TREE_BYTES` bytes of text and
+// attributes, after which it takes no more. Report a tree that is not whole as
+// `MML_STATUS_LIMIT_EXCEEDED` instead of laying it out. A reading of it leaves out what is missing.
+bool mml_tree_is_whole(const struct MMLTree *tree);
+
+// How many different `src` the `mglyph`s of the tree have.
+size_t mml_tree_source_count(const struct MMLTree *tree);
+
+// The `src` at `index`, in document order, empty past the last. It belongs to `tree`.
+struct MMLString mml_tree_source(const struct MMLTree *tree, size_t index);
+
+// The face at `index` of a font file or collection, with at most `MML_LIMIT_VARIATIONS` variation
+// settings; those with values that are not finite are dropped. NULL when it is no font. Release it
+// with `mml_face_release`.
 const struct MMLFace *mml_face_new(struct MMLFontData data,
                                    uint32_t index,
                                    const struct MMLVariation *variations,

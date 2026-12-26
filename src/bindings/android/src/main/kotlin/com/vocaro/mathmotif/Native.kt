@@ -10,7 +10,7 @@ import java.nio.ByteBuffer
  */
 internal object Native {
     /** The version of the core's C interface that this package is written for: the header's `MML_ABI_VERSION`. */
-    const val INTERFACE_VERSION = 2
+    const val INTERFACE_VERSION = 3
 
     /** What the loaded library was built with, as `MMLFeature`s. */
     private val features: Int

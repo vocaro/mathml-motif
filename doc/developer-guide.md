@@ -506,7 +506,7 @@ A static and a dynamic library, `math_motif_c`, with one header, [`include/math_
 A host:
 
 1. makes an `MMLFace` from a font file's bytes, and `MMLFonts` from its faces and a fallback: the operating system's, or the host's own functions;
-2. parses markup into an `MMLNode`, or builds one;
+2. parses markup into an `MMLNode`, builds one, or hands a tree of its own over through an `MMLTree`;
 3. lays it out with an `MMLStyle`, to a width, into an `MMLLayout`;
 4. draws each row's `MMLCommand`s: glyphs, rectangles, paths and images, in points with y up, with the bytes, index and variation settings of the layout's own faces;
 5. finds where a row drew the elements that have an `id` or an `href` with `mml_layout_elements`, to follow a link or outline a part;
@@ -514,7 +514,40 @@ A host:
 
 [`examples/describe.c`](../src/capi/examples/describe.c) does all of it but the drawing.
 
-Collect `mglyph` sources from the tree and supply each image's metrics by `src` before calling layout. The Swift wrapper does this through the app's image provider. Text offsets in the C interface count UTF-8 bytes. Swift offsets count UTF-16 units.
+Collect `mglyph` sources from the tree and supply each image's metrics by `src` before calling layout. The Swift wrapper does this through the app's image provider. Text offsets in the C interface count UTF-8 bytes. Swift offsets count UTF-16 units, and `mml_tree_set_token_text_offset_utf16` and `mml_node_token_text_offset_utf16` take and return those.
+
+### Handing a tree over
+
+A host with a tree type of its own, as each binding has, hands it over through an `MMLTree` and not node by node. The tree applies the bounds on untrusted input, the `MML_LIMIT_*` numbers of the header, and the core's rules about what is neither drawn nor read: of `none`, `mprescripts` and an annotation it keeps the name alone, and of a `semantics` the children up to the one that stands for it and the annotation of Presentation MathML that may be drawn in that one's place. The rules are in [`semantics.rs`](../src/core/src/semantics.rs), and the bounds in [`limits.rs`](../src/core/src/limits.rs), where [`src/capi/src/limits.rs`](../src/capi/src/limits.rs) states them for the header and fails to compile when one differs.
+
+The host's part is one loop, which names no element and no bound:
+
+```c
+// Opens `node`, and gives it what it has.
+static bool opens(MMLTree *tree, const HostNode *node) {
+    if (!mml_tree_open(tree, node->name)) return false;
+    for (size_t index = 0; index < node->attribute_count; index++)
+        mml_tree_set_attribute(tree, node->attributes[index].name, node->attributes[index].value);
+    mml_tree_set_text(tree, node->text);
+    if (node->has_offset) mml_tree_set_token_text_offset(tree, node->offset);
+    return true;
+}
+
+MMLTree *tree = mml_tree_new();
+if (opens(tree, root)) push(root);
+while (!is_empty()) {
+    Frame *top = last();
+    if (top->next < top->node->child_count && mml_tree_wants_child(tree)) {
+        const HostNode *child = top->node->children[top->next++];
+        if (opens(tree, child)) push(child);
+    } else {
+        mml_tree_close(tree);
+        pop();
+    }
+}
+```
+
+The loop keeps its own stack, because a host's tree may be deeper than the thread has stack for. Lay out `mml_tree_node` only if `mml_tree_is_whole`, and report `MML_STATUS_LIMIT_EXCEEDED` otherwise. A reading takes the tree as it is. `mml_tree_source` lists the `src` of each `mglyph` that the tree kept, for the host's images.
 
 ### Building the C library
 
@@ -570,6 +603,8 @@ A library without `mml_abi_version` fails as any library that lacks a function d
 ### C interface tests
 
 The [Rust tests](#rust-tests) include the C interface. [`interface.rs`](../src/capi/tests/interface.rs) compares layout and speech results across the C and Rust APIs. It also exercises host-supplied vocabularies, the built-in vocabularies handed back as a host's, fallback faces, images, resource lifetimes, numbers that are no value of an enum, callbacks that lay out with their own face, and objects shared by several threads. [`program.rs`](../src/capi/tests/program.rs) compiles the header as C99, C17 and C++11 and runs the example with the system C compiler.
+
+[`tree.rs`](../src/capi/tests/tree.rs) hands trees over through an `MMLTree` as a binding does. It compares what the tree keeps with the core's rules written out apart from it, lays out and reads what is kept beside the whole tree, and takes a tree to each bound and one past it.
 
 [`guard.rs`](../src/capi/tests/guard.rs) reads the sources of both crates and fails for a function that C calls whose body is not one `guard!`, and reads the headers and fails for an enum that a host supplies. [`panics.rs`](../src/capi/src/panics.rs) makes each function of the header panic and checks what it returns and that the library still works. A new function needs a line there. [`structures.rs`](../src/capi/tests/structures.rs) compares the size of each structure and the place of each field with what the system C compiler makes of the header, and with the numbers that a 64-bit system has.
 

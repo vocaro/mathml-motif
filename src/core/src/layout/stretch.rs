@@ -10,11 +10,9 @@ use super::{Context, Engine, MathBox};
 use crate::display::{GlyphRun, Item};
 use crate::font::{GlyphConstruction, Variant};
 use crate::geometry::{Affine, Path, Point, Rect};
+use crate::limits::EXTENT;
 use crate::mathml::Node;
 use crate::text::BaseDirection;
-
-/// The most points a stretched operator may be wide, as every dimension of the Swift engine.
-const EXTENT: f64 = 50_000.0;
 
 /// How far what stretches over or under a base stops short of each of its ends, in ems. Two of these
 /// are the space between neighbors: a pixel or more in a script of 12-point text on a 2x screen.
