@@ -417,125 +417,43 @@ using NodeHandle = std::unique_ptr<MMLNode, NodeDeleter>;
   }
 }
 
-/// How deep a tree is handed over. The core refuses to lay out, and leaves out of a reading, what is
-/// deeper than this, so a host's deeper tree costs no more.
-constexpr std::size_t kHandedDepth = 64 + 2;
-constexpr std::size_t kNodes = 20000;
-
-inline bool is_annotation(const std::string &name) { return name == "annotation" || name == "annotation-xml"; }
-
-/// An annotation that the core draws and reads where a `semantics` has Content MathML.
-inline bool is_presentation(const Node &node) {
-  if (node.name != "annotation-xml" || node.children.empty()) return false;
-  const auto found = node.attributes.find("encoding");
-  if (found == node.attributes.end()) return false;
-  std::string encoding = found->second;
-  const auto last = encoding.find_last_not_of(" \t\r\n");
-  encoding.erase(last == std::string::npos ? 0 : last + 1);
-  encoding.erase(0, encoding.find_first_not_of(" \t\r\n"));
-  for (char &c : encoding) {
-    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-  }
-  return encoding == "mathml-presentation" || encoding == "application/mathml-presentation+xml";
-}
-
-/// Elements that draw nothing and say nothing, whatever they hold.
-inline bool is_silent(const Node &node) {
-  return node.name == "none" || node.name == "mprescripts" || (is_annotation(node.name) && !is_presentation(node));
-}
-
-/// An element that is being handed over.
-struct Frame {
-  const Node *source;
-  std::size_t next;
-  /// Whether a child that is no annotation was handed over.
-  bool has_shown;
-  NodeHandle node;
+struct TreeDeleter {
+  void operator()(MMLTree *tree) const noexcept { mml_tree_free(tree); }
 };
+using TreeHandle = std::unique_ptr<MMLTree, TreeDeleter>;
 
-/// The next child that the core has a use for, with `frame` moved past it. After the one that stands for
-/// a `semantics` that is the first annotation of Presentation MathML alone. `passed` bounds the search
-/// for it over the whole tree.
-inline const Node *next_child(Frame &frame, std::size_t &passed) {
-  const std::vector<Node> &children = frame.source->children;
-  if (frame.next >= children.size() || is_silent(*frame.source)) return nullptr;
-  if (frame.source->name == "semantics" && frame.has_shown) {
-    if (is_annotation(children[frame.next - 1].name)) return nullptr;
-    while (!is_presentation(children[frame.next])) {
-      if (++frame.next == children.size() || ++passed > 4 * kNodes) return nullptr;
+/// Hands `root` over to the core: an `MMLTree` holds what the core draws and reads of it, within the
+/// core's bounds on what is handed over. The core says of each element whether it has a use for it and
+/// for its children, so a tree with one element under many parents costs no more than those bounds. It
+/// walks without recursing, for a tree deeper than the calling thread has stack for.
+inline TreeHandle hand(const Node &root) {
+  TreeHandle tree(mml_tree_new());
+  if (!tree) throw InvalidMarkup("internal error");
+  // Whether the core now has `node` open, with what it has apart from its children.
+  const auto open = [&tree](const Node &node) {
+    if (!mml_tree_open(tree.get(), view(node.name))) return false;
+    for (const auto &[name, value] : node.attributes) mml_tree_set_attribute(tree.get(), view(name), view(value));
+    if (!node.text.empty()) mml_tree_set_text(tree.get(), view(node.text));
+    if (node.token_text_offset) {
+      const std::uint64_t most = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
+      mml_tree_set_token_text_offset(tree.get(), static_cast<std::int64_t>(std::min<std::uint64_t>(*node.token_text_offset, most)));
     }
-  }
-  const Node *child = &children[frame.next++];
-  if (!is_annotation(child->name)) frame.has_shown = true;
-  return child;
-}
-
-/// A place in `text`, in bytes: clamped to it, and inside a character, before it.
-inline std::int64_t bytes_before(std::size_t offset, const std::string &text) {
-  std::size_t place = std::min(offset, text.size());
-  while (place > 0 && place < text.size() && (static_cast<unsigned char>(text[place]) & 0xC0) == 0x80) place--;
-  return static_cast<std::int64_t>(place);
-}
-
-/// A tree as the core has it, and the `src` of each of its `mglyph`s once, in the markup's order.
-struct Encoded {
-  NodeHandle root;
-  std::vector<std::string> sources;
-  /// Whether all of it that matters is here: false when it is past the bounds on what is handed over.
-  bool is_whole = true;
-};
-
-/// Hands `root` over. In a tree that a host builds, one element may be under many parents in another
-/// language's memory, and the core has each apart: so this stops, in document order, past several times
-/// the elements that the core lays out or reads, and past as much text as the parser accepts. It walks
-/// without recursing, for a tree deeper than the calling thread has stack for.
-inline Encoded encode(const Node &root) {
-  Encoded result;
-  std::set<std::string> seen;
-  std::size_t count = 1;
-  std::uint64_t size = 0;
-  std::size_t passed = 0;
-
-  // `parent_text` is the token's that the element is in.
-  const auto open = [&](const Node &source, const std::string &parent_text) {
-    if (source.name == "mglyph") {
-      const auto src = source.attributes.find("src");
-      if (src != source.attributes.end() && !src->second.empty() && seen.insert(src->second).second) result.sources.push_back(src->second);
-    }
-    NodeHandle node(mml_node_new(view(source.name)));
-    if (!node) throw InvalidMarkup("internal error");
-    if (is_silent(source)) return node;
-    for (const auto &[name, value] : source.attributes) {
-      mml_node_set_attribute(node.get(), view(name), view(value));
-      size += name.size() + value.size();
-    }
-    size += source.text.size();
-    if (!source.text.empty()) mml_node_set_text(node.get(), view(source.text));
-    if (source.token_text_offset) mml_node_set_token_text_offset(node.get(), bytes_before(*source.token_text_offset, parent_text));
-    return node;
+    return true;
   };
-
-  std::vector<Frame> frames;
-  frames.push_back({&root, 0, false, open(root, std::string())});
-  while (true) {
-    const bool is_whole = count <= 4 * kNodes && size <= (std::uint64_t{4} << 20);
-    const Node *parent = frames.back().source;
-    const Node *child = is_whole && frames.size() < kHandedDepth ? next_child(frames.back(), passed) : nullptr;
-    if (child) {
-      count++;
-      NodeHandle node = open(*child, parent->text);
-      frames.push_back({child, 0, false, std::move(node)});
-      continue;
+  // The elements that are open, each with how many of its children were offered.
+  std::vector<std::pair<const Node *, std::size_t>> frames;
+  if (open(root)) frames.push_back({&root, 0});
+  while (!frames.empty()) {
+    const Node *last = frames.back().first;
+    if (frames.back().second < last->children.size() && mml_tree_wants_child(tree.get())) {
+      const Node &child = last->children[frames.back().second++];
+      if (open(child)) frames.push_back({&child, 0});
+    } else {
+      mml_tree_close(tree.get());
+      frames.pop_back();
     }
-    Frame done = std::move(frames.back());
-    frames.pop_back();
-    if (frames.empty()) {
-      result.root = std::move(done.node);
-      result.is_whole = is_whole;
-      return result;
-    }
-    mml_node_add_child(frames.back().node.get(), done.node.release());
   }
+  return tree;
 }
 
 /// Reads a tree that the parser made, whose depth it bounds.
@@ -756,12 +674,14 @@ class Layout {
     detail::check_library();
     // A font that the core cannot read is as one that is not there.
     std::shared_ptr<detail::Fonts> fonts = detail::Fonts::with(style);
-    detail::Encoded tree = detail::encode(root);
-    if (!tree.is_whole) throw LimitExceeded();
+    const detail::TreeHandle tree = detail::hand(root);
+    if (!mml_tree_is_whole(tree.get())) throw LimitExceeded();
     auto state = std::make_shared<State>();
     state->fonts = std::move(fonts);
     if (style.image_provider) {
-      for (const std::string &source : tree.sources) {
+      const std::size_t sources = mml_tree_source_count(tree.get());
+      for (std::size_t index = 0; index < sources; index++) {
+        const std::string source = detail::to_string(mml_tree_source(tree.get(), index));
         if (std::optional<Image> image = style.image_provider(source)) state->images.push_back({source, std::move(*image)});
       }
     }
@@ -783,7 +703,7 @@ class Layout {
     native.image_count = placed.size();
 
     MMLText *message = nullptr;
-    const MMLStatus status = mml_layout_new(tree.root.get(), state->fonts->core(), &native, static_cast<double>(maximum_width),
+    const MMLStatus status = mml_layout_new(mml_tree_node(tree.get()), state->fonts->core(), &native, static_cast<double>(maximum_width),
                                             first_row_maximum_width ? static_cast<double>(*first_row_maximum_width) : std::nan(""),
                                             &state->layout, &message);
     if (!state->layout) detail::fail(status, message);
@@ -1347,9 +1267,9 @@ inline std::vector<std::string> supported_locales() { return VocabularyCatalog::
 /// content past the bounds is left out.
 inline Reading read(const Node &node, std::string_view locale = "en", const VocabularyCatalog &catalog = VocabularyCatalog::standard()) {
   detail::check_library();
-  const detail::Encoded tree = detail::encode(node);
+  const detail::TreeHandle tree = detail::hand(node);
   MMLText *language = nullptr;
-  MMLText *text = mml_node_read(tree.root.get(), detail::view(locale), catalog.native(), &language);
+  MMLText *text = mml_node_read(mml_tree_node(tree.get()), detail::view(locale), catalog.native(), &language);
   Reading reading;
   if (text && language) {
     reading = Reading{detail::to_string(mml_text_string(text)), detail::to_string(mml_text_string(language))};
